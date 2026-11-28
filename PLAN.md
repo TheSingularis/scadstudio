@@ -134,7 +134,7 @@ Two distinct kinds of constraint, handled very differently, both persisting into
 - **M15 — `text()` and font support (v1, added 2026-10-16)**: `text()` is the one 2D primitive that cannot render today, because the `openscad-wasm@0.0.4` bundle in use doesn't ship fonts (see "M0 spike results", engine-integration finding 2). Needs a spike first: either an `openscad-wasm` build that bundles a font set, or another way to register fonts in its virtual filesystem; then a Text tool in the toolbar and the sketch toolset. Scope and open questions in "v1 scope detail" below.
 - **M17 — Sketch tools, round 2 (post-v1, added 2026-11-26)**: the sketch items from "v1 scope detail" that M7.5 did not build, plus M7.5's own deferred list. Jordan decided on 2026-11-26 that they get their own milestone after v1 rather than going into M10. Scope: slot, ellipse, regular polygon and center-based arc; `projection()` to seed a sketch from a face; mirror and pattern of a sketch; tangent arcs; drawn circles/arcs remembered as curves after commit; dragging an edge as a unit; a live extrude preview while editing a sketch. (The 2D corner fillet/chamfer on a vertex moved to M13, Jordan 2026-11-26.) Added 2026-11-26 (Jordan, see "Sketch mode follow-ups"): extrude each shape or region of a sketch separately, like Onshape, with the extrude staying linked to the sketch (to be fleshed out before building), and extruding a picked face of a solid.
 - **M18 — Fast preview and full render (v1, added 2026-11-27)**: edits render heavy parts at reduced curve detail (a quick preview), and a Render button / F6 renders everything at full detail, like OpenSCAD's F5/F6. Decided by Jordan 2026-11-27; built right after M10a, released as `beta-v0.1.8`. Export is not part of it. See "Fast preview and full render (M18)".
-- **M19 — Design language and base UI (v1, raised 2026-11-28; look decided, slot pending)**: design tokens, three color themes (Graphite default, Paper, Blueprint), a styled control set (buttons, the value/variable field with ƒx, selects, menus, tooltips, window chrome), an in-window menu bar, and the toolbar regrouped with labeled icons and switching by 2D/3D selection. Proposed as two releases, M19a and M19b, right after M10b. See "Design language and base UI (M19)".
+- **M19 — Design language and base UI (v1, raised and decided 2026-11-28)**: design tokens, three color themes (Graphite default, Paper, Blueprint), a styled control set (buttons, the value/variable field with ƒx, selects, menus, tooltips, window chrome), an in-window menu bar, and the toolbar regrouped with labeled icons and switching by 2D/3D selection. Two releases, M19a (`beta-v0.1.10`) and M19b (`0.1.11`), right after M10b. See "Design language and base UI (M19)".
 
 **Build order from here (reordered 2026-10-16 and again 2026-11-26, numbers unchanged to avoid another renumbering):** ~~finish M7.5 (richer sketch tools and several profiles per sketch)~~ done 2026-11-22 → ~~M8 custom-module toolbar~~ done 2026-11-24 → ~~M9 drill-in navigation~~ done 2026-11-25 → ~~M15 text/fonts~~ built 2026-11-25 (see "M15 build notes") → ~~M11 directional constraints~~ built 2026-11-25 (see "M11 build notes") → ~~M10a render feedback and true colors~~ released beta-v0.1.7 2026-11-27 (see "M10a build notes") → ~~M18 fast preview and full render~~ released beta-v0.1.8 2026-11-27 (see "M18 build notes") → M10b floating tool windows → M13 BOSL2 fillets/chamfers → M10c drill-in navigation → M10d Distance face picking → M10e undo, errors and file safety → M10f final sweep (decided by Jordan 2026-11-26; see "M10 breakdown into sub-milestones"). M12 (solver constraints), M16 (OpenRSCAD engine experiment, proposed in PR #22) and M17 (sketch tools, round 2) are post-v1, with M12 before M17 so M17's sketch tools can use real constraints (Jordan, 2026-11-26), and M14 (keybinds) stays a stretch goal. **v1 = M0–M11 + M13 + M15 + M18** (M10 = M10a–M10f).
 
@@ -272,7 +272,7 @@ One pre-release per sub-milestone, patch bump each time, as RELEASING.md says. J
 
 **Shifted 2026-11-27 (Jordan):** M18 (fast preview and full render) goes right after M10a and takes `0.1.8`, so everything after it moves by one: M11 `beta-v0.1.6` → M10a `0.1.7` → M18 `0.1.8` → M10b `0.1.9` → M13 `0.1.10` → M10c `0.1.11` → M10d `0.1.12` → M10e `0.1.13` → M10f `0.1.14`.
 
-**Proposed 2026-11-28 (pending Jordan):** M19a and M19b (design language and base UI) go right after M10b, so M13 and M10c–M10f move by two: M10b `0.1.9` → M19a `0.1.10` → M19b `0.1.11` → M13 `0.1.12` → M10c `0.1.13` → M10d `0.1.14` → M10e `0.1.15` → M10f `0.1.16`. See "Design language and base UI (M19)".
+**Shifted 2026-11-28 (Jordan):** M19a and M19b (design language and base UI) go right after M10b, so M13 and M10c–M10f move by two: M10b `0.1.9` → M19a `0.1.10` → M19b `0.1.11` → M13 `0.1.12` → M10c `0.1.13` → M10d `0.1.14` → M10e `0.1.15` → M10f `0.1.16`. See "Design language and base UI (M19)".
 
 The alternative, keeping M13 before all of M10 (the 2026-10-16 order), was considered and not chosen: M13 would have built its selector UI in the docked M11 panel and M10b would then have had to move it.
 
@@ -381,13 +381,13 @@ Estimated size: one PR. The CSG rewrite and two-pass render in the render proces
 
 ### Questions asked, with Jordan's answers (2026-11-27)
 
-1. **Slot**: right after M10a as 0.1.8 (recommended), after M10b, or after v1? *Jordan: "whenever is fine sooner is better" → after M10a, 0.1.8.*
+1. **Slot**: right after M10a as 0.1.8 (recommended), after M10b, or after v1? *Jordan: "whenever is fine sooner is better" → after M10a, 0.1.8.* *Jordan: recommended → right after M10b.*
 2. **Export formats**: STL and 3MF (keeps colors) to start, or others (OFF, AMF)? And should Export count as part of v1? *Jordan: Export stays out; "i just want faster rendering now for testing".*
 3. **Automatic full render**: only on Render/F6 and Export, as asked (recommended), or also on its own after the model has been idle for a while? *Jordan: sounds good → only on Render / F6.*
 4. **When preview kicks in**: Auto, only for slow parts (recommended), or every edit like OpenSCAD's F5? *Jordan asked for the best option → Auto, 2 s threshold.*
 5. **Preview detail**: cap curves at 24 segments (recommended; 16 is faster, 32 closer to the real shape), and should it be in Settings? *Jordan: same as 4 → 24, in Settings.*
 
-## Design language and base UI (M19, raised by Jordan 2026-11-28; look decided 2026-11-28, slot pending)
+## Design language and base UI (M19, raised by Jordan 2026-11-28; decided 2026-11-28)
 
 **Decided by Jordan, 2026-11-28**, from the mockups on the design canvas (https://claude.ai/artifact/8ABKWNJSW121QFVpVdtuiH):
 1. **Direction A (Graphite) is the default look and layout**: dark, with amber as the active color, and the window layout from mockup A (menu bar in the top bar, toolbar, Variables/Parts panel, editor, viewport with the floating Properties window).
@@ -395,7 +395,7 @@ Estimated size: one PR. The CSG rewrite and two-pass render in the render proces
 3. **The control set is approved** as drawn (buttons, segmented choices, the ValueField and its states, vector and angle fields, toggles, color field, menus, tooltips, callouts).
 4. **Toolbar style #2: an icon with a short label under each tool**, groups separated by dividers (not icon-only).
 
-Still open: the slot and the remaining technical questions (see "Questions for Jordan").
+Jordan then accepted every remaining recommendation (2026-11-28): **M19a and M19b right after M10b**, as two releases; an in-window menu bar replacing Electron's default menu, keeping the OS title bar; Base UI as the primitive layer with our own CSS; Inter and Fira Code bundled; ValueField stepping with arrow keys, drag-on-label scrubbing and the wheel only while focused. See "Questions for Jordan" for each answer.
 
 Jordan (2026-11-28): "up next can we tackle reworking much of the base UI; buttons, variable fields, menus, themes, design language as a whole". This section is the plan: what the UI is made of today (checked in the code on `main` at 832b668 and on PR #32's M10b branch), a proposed design language, the control set, how to migrate without a big-bang rewrite, where it slots, and the questions for Jordan with a recommendation for each. It absorbs two M10 backlog entries Jordan raised while hand-testing M10b: "Styled fields, variables and buttons" and "Toolbar follows the selection's kind, 2D or 3D" (both added to the backlog by PR #32).
 
@@ -498,26 +498,26 @@ Incremental: every step leaves the app working and the e2e suite green, and old 
 
 Tests: unit tests for ValueField parsing/stepping/state (literal vs variable vs expression, invalid input never commits), for the 2D/3D toolbar rule and for theme resolution; e2e updated where native `select`/`color` inputs were driven directly; new e2e for keyboard menus, scrubbing a value (one undo step), the contextual toolbar and switching themes. No golden-image tests (too fragile across CI runners); screenshots go to the project files for review, as usual.
 
-### Size and slot (proposed)
+### Size and slot (decided 2026-11-28)
 
 Two releases, named **M19a** and **M19b** (next free number, like M18, so the M10 letters keep following the build order):
 
 - **M19a — Design language and controls** (steps 1–3, 5–7): tokens, themes, the control kit, ValueField, and every existing surface moved onto them. Largest piece; one PR, probably several days of work.
 - **M19b — Menus and the contextual toolbar** (step 4): menu bar, icons, toolbar regrouping, 2D/3D switching, right-click menus.
 
-Proposed slot: **right after M10b**, before M13, because M13 part 2 (the Fillet/Chamfer window) and M10c (parts tree) are both new UI and would otherwise be built in today's raw controls and redone. New order: M10b `0.1.9` → M19a `0.1.10` → M19b `0.1.11` → M13 `0.1.12` → M10c `0.1.13` → M10d `0.1.14` → M10e `0.1.15` → M10f `0.1.16`. M19 counts as part of v1. M10f still does the README hero, docs screenshots and social preview refresh, but they can be taken right after M19b since that is when the app's look changes.
+Slot (decided): **right after M10b**, before M13, because M13 part 2 (the Fillet/Chamfer window) and M10c (parts tree) are both new UI and would otherwise be built in today's raw controls and redone. New order: M10b `0.1.9` → M19a `0.1.10` → M19b `0.1.11` → M13 `0.1.12` → M10c `0.1.13` → M10d `0.1.14` → M10e `0.1.15` → M10f `0.1.16`. M19 counts as part of v1. M10f still does the README hero, docs screenshots and social preview refresh, but they can be taken right after M19b since that is when the app's look changes.
 
-### Questions for Jordan (recommendation first)
+### Questions asked, with Jordan's answers (2026-11-28)
 
 1. **Slot**: right after M10b, before M13 (recommended: M13's window and M10c's tree get built once, in the new controls); or after M13; or as part of M10f at the end.
-2. **One release or two**: M19a (look and controls) then M19b (menus and toolbar) (recommended: smaller PRs to hand-test, and the look can be judged before the toolbar changes); or one M19.
+2. **One release or two**: M19a (look and controls) then M19b (menus and toolbar) (recommended: smaller PRs to hand-test, and the look can be judged before the toolbar changes); or one M19. *Jordan: recommended → two, M19a then M19b.*
 3. ~~**Themes**~~ *Decided 2026-11-28: Graphite default, Paper and Blueprint as options (plus Match system).*
 4. ~~**Accent**~~ *Decided 2026-11-28: amber in Graphite and Paper; Blueprint's blue accent is available as a theme.*
 5. ~~**Toolbar**~~ *Decided 2026-11-28: icon + label under each tool (style #2).*
-6. **Menus**: in-window menu bar in our style, replacing Electron's default menu, keeping the OS title bar (recommended); or a native Electron menu (OS-styled, can't follow our theme on Linux); or a custom frameless title bar with the menus in it (more work, window-control quirks on Linux).
-7. **Base UI as the primitive layer** with our own CSS (recommended: accessible menus/select/tooltip/number field we don't have to write, unstyled so the look is ours, actively maintained, imported per component); or hand-roll every control; or a styled kit (shadcn/Tailwind), which brings its own look and a CSS toolchain.
-8. **UI font**: bundled Inter for UI + Fira Code for values (recommended: same look on Windows and every Linux distro); or the OS's system font.
-9. **ValueField stepping**: arrow keys + drag-on-label scrub, wheel only while focused, live code update while scrubbing (recommended); or no scrubbing.
+6. **Menus**: in-window menu bar in our style, replacing Electron's default menu, keeping the OS title bar (recommended); or a native Electron menu (OS-styled, can't follow our theme on Linux); or a custom frameless title bar with the menus in it (more work, window-control quirks on Linux). *Jordan: recommended → in-window menu bar, OS title bar kept.*
+7. **Base UI as the primitive layer** with our own CSS (recommended: accessible menus/select/tooltip/number field we don't have to write, unstyled so the look is ours, actively maintained, imported per component); or hand-roll every control; or a styled kit (shadcn/Tailwind), which brings its own look and a CSS toolchain. *Jordan: recommended → Base UI with our own CSS.*
+8. **UI font**: bundled Inter for UI + Fira Code for values (recommended: same look on Windows and every Linux distro); or the OS's system font. *Jordan: recommended → bundled Inter + Fira Code.*
+9. **ValueField stepping**: arrow keys + drag-on-label scrub, wheel only while focused, live code update while scrubbing (recommended); or no scrubbing. *Jordan: recommended → arrows, label scrub, wheel only while focused, live update.*
 
 ## M10 UX/polish backlog (ongoing — append here as ideas come up)
 
