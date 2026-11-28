@@ -3,6 +3,7 @@ import * as monaco from 'monaco-editor/editor/editor.api.js';
 import { registerScadLanguage } from '../scadLanguage';
 import type { SceneNode } from '../sceneGraph';
 import { minimalReplacement } from '../textDiff';
+import { MONACO_THEME_IDS, monacoThemeData, type ThemeName } from '../theme';
 
 let languageRegistered = false;
 
@@ -28,6 +29,19 @@ interface EditorProps {
   // M11: where the cursor is (a user move), for the variables panel's
   // module scope.
   onCursorOffset?: (offset: number) => void;
+  // M19a: the app's theme; the editor gets the matching Monaco theme.
+  theme?: ThemeName;
+  // M19a: visual edits made while this is the same non-null number form one
+  // undo step (scrubbing a value by its label).
+  undoGroup?: number | null;
+}
+
+// Defines (or redefines, after a token change) and applies the Monaco theme
+// for `theme`, built from the CSS tokens that are applied right now.
+function applyMonacoTheme(theme: ThemeName) {
+  const id = MONACO_THEME_IDS[theme];
+  monaco.editor.defineTheme(id, monacoThemeData(theme));
+  monaco.editor.setTheme(id);
 }
 
 // Monaco's own default stack, used when no font is chosen and as the
@@ -50,7 +64,10 @@ export function Editor({
   fontFamily = '',
   fontSize = 13,
   onCursorOffset,
+  theme = 'graphite',
+  undoGroup = null,
 }: EditorProps) {
+  const undoGroupRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const decorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
@@ -84,7 +101,7 @@ export function Editor({
     const editor = monaco.editor.create(containerRef.current, {
       value,
       language: 'scad',
-      theme: 'vs-dark',
+      theme: (applyMonacoTheme(theme), MONACO_THEME_IDS[theme]),
       minimap: { enabled: false },
       automaticLayout: true,
       fontSize,
@@ -185,13 +202,26 @@ export function Editor({
       }
       const { start, end, text } = minimalReplacement(current, value);
       const range = monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end));
-      editor.pushUndoStop();
+      // Inside an undo group, only its first edit opens an undo step and
+      // the group's end closes it (the effect below).
+      if (undoGroup === null || undoGroupRef.current !== undoGroup) editor.pushUndoStop();
       editor.executeEdits('scadstudio-visual-edit', [{ range, text, forceMoveMarkers: true }]);
-      editor.pushUndoStop();
+      if (undoGroup === null) editor.pushUndoStop();
+      undoGroupRef.current = undoGroup;
     } finally {
       applyingValueRef.current = false;
     }
   }, [value, documentKey]);
+
+  useEffect(() => {
+    if (undoGroup !== null) return;
+    if (undoGroupRef.current !== null) editorRef.current?.pushUndoStop();
+    undoGroupRef.current = null;
+  }, [undoGroup]);
+
+  useEffect(() => {
+    if (editorRef.current) applyMonacoTheme(theme);
+  }, [theme]);
 
   useEffect(() => {
     const editor = editorRef.current;

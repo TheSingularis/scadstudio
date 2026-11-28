@@ -18,6 +18,25 @@ export interface AppSettings {
   previewMode: PreviewMode;
   // Segments per full circle a preview caps curves at.
   previewSegments: number;
+  // M19a (decided with Jordan 2026-11-28): the color theme. Graphite is the
+  // default; 'system' follows the OS (Graphite when dark, Paper when light).
+  theme: ThemeSetting;
+}
+
+export type ThemeSetting = 'graphite' | 'paper' | 'blueprint' | 'system';
+export const THEME_SETTINGS: readonly ThemeSetting[] = ['graphite', 'paper', 'blueprint', 'system'];
+
+// What Electron's nativeTheme.themeSource should be for a theme, so file
+// dialogs, scrollbars and the window frame match.
+export function nativeThemeSource(theme: ThemeSetting): 'dark' | 'light' | 'system' {
+  return theme === 'system' ? 'system' : theme === 'paper' ? 'light' : 'dark';
+}
+
+// The window's background before the page paints (no white flash).
+export function windowBackground(theme: ThemeSetting, systemDark: boolean): string {
+  const dark = theme === 'system' ? systemDark : theme !== 'paper';
+  if (!dark) return '#f4f4f5';
+  return theme === 'blueprint' ? '#0f1620' : '#17181b';
 }
 
 export type PreviewMode = 'auto' | 'always' | 'off';
@@ -28,6 +47,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editorFontSize: 13,
   previewMode: 'auto',
   previewSegments: 24,
+  theme: 'graphite',
 };
 
 export const MIN_EDITOR_FONT_SIZE = 8;
@@ -40,11 +60,13 @@ export function normalizeSettings(raw: unknown): AppSettings {
   const size = typeof r.editorFontSize === 'number' && Number.isFinite(r.editorFontSize) ? Math.round(r.editorFontSize) : DEFAULT_SETTINGS.editorFontSize;
   const mode = PREVIEW_MODES.includes(r.previewMode as PreviewMode) ? (r.previewMode as PreviewMode) : DEFAULT_SETTINGS.previewMode;
   const segments = (PREVIEW_SEGMENT_CHOICES as readonly unknown[]).includes(r.previewSegments) ? (r.previewSegments as number) : DEFAULT_SETTINGS.previewSegments;
+  const theme = THEME_SETTINGS.includes(r.theme as ThemeSetting) ? (r.theme as ThemeSetting) : DEFAULT_SETTINGS.theme;
   return {
     editorFontFamily: family,
     editorFontSize: Math.min(MAX_EDITOR_FONT_SIZE, Math.max(MIN_EDITOR_FONT_SIZE, size)),
     previewMode: mode,
     previewSegments: segments,
+    theme,
   };
 }
 

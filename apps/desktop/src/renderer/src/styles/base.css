@@ -1,0 +1,232 @@
+/*
+ * (Textareas are left alone: Monaco's input area is one.)
+ *
+ * M19a base styles: the page, the bundled fonts, scrollbars, focus, and a
+ * themed default look for plain buttons, inputs and checkboxes, so a control
+ * that hasn't moved onto a ui/ component yet still matches the theme.
+ * Only tokens (tokens.css) here.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg-app);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Values, expressions and variable names look like code. */
+code,
+kbd,
+.ui-mono {
+  font-family: var(--font-code);
+  font-size: var(--text-md);
+  font-variant-ligatures: none;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* Scrollbars that sit quietly on every panel. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-button) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-button);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Keyboard focus only: a 2 px accent ring. */
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- Plain controls ---------------------------------------------------- */
+
+button {
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 500;
+  color: var(--text);
+  background: var(--bg-button);
+  border: 1px solid var(--border-button);
+  border-radius: var(--radius);
+  height: var(--control-h);
+  padding: 0 var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--motion),
+    border-color var(--motion),
+    color var(--motion);
+}
+button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-control);
+}
+button:active:not(:disabled) {
+  background: var(--bg-field);
+}
+button:disabled {
+  color: var(--text-faint);
+  background: transparent;
+  border-color: var(--border);
+  cursor: default;
+  opacity: 0.75;
+}
+/* A plain toggle button that is on. */
+button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+input {
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+input[type='text'],
+input[type='search'],
+input[type='number'],
+input:not([type]) {
+  height: var(--control-h);
+  padding: 0 var(--space-3) 0 var(--space-4);
+  background: var(--bg-field);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+  min-width: 0;
+  transition:
+    border-color var(--motion),
+    box-shadow var(--motion);
+}
+input[type='text']:hover:not(:disabled):not(:focus),
+input[type='search']:hover:not(:disabled):not(:focus),
+input[type='number']:hover:not(:disabled):not(:focus),
+input:not([type]):hover:not(:disabled):not(:focus) {
+  border-color: var(--text-muted);
+}
+input[type='text']:focus,
+input[type='search']:focus,
+input[type='number']:focus,
+input:not([type]):focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  outline: none;
+}
+input:disabled {
+  color: var(--text-muted);
+  background: transparent;
+  border-color: transparent;
+}
+input::placeholder {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+/* Checkboxes: drawn by us (the native one ignores the theme). */
+input[type='checkbox'] {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex: none;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--bg-field);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  transition:
+    background var(--motion),
+    border-color var(--motion);
+}
+input[type='checkbox']::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: var(--on-accent);
+  /* A check mark. */
+  clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 22%, 86% 8%, 38% 72%);
+  transform: scale(0);
+  transition: transform var(--motion);
+}
+input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[type='checkbox']:checked::before {
+  transform: scale(1);
+}
+input[type='checkbox']:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+input[type='range'] {
+  accent-color: var(--accent);
+  height: var(--control-h-sm);
+}
+
+label {
+  cursor: default;
+}
+
+fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+/* Monaco decorations (Editor.tsx). */
+.scad-selected-node {
+  background: var(--accent-soft);
+}
+.scad-out-of-focus {
+  opacity: 0.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

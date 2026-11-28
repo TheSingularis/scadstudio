@@ -3,6 +3,8 @@
 // for full detail. Bottom right of the viewport: the breadcrumb and drill-in
 // banners use the bottom left, M10a's progress overlay the bottom center.
 
+import { Button } from './ui/Button';
+
 export interface RenderDetail {
   parts: number;
   reduced: number;
@@ -30,38 +32,15 @@ export function RenderDetailBadge({ detail, rendering, onRender }: RenderDetailB
   const preview = detail.reduced > 0;
   const { label, title } = renderDetailText(detail);
   return (
-    <div
-      data-testid="render-detail"
-      data-detail={preview ? 'preview' : 'full'}
-      style={{
-        position: 'absolute',
-        right: 8,
-        bottom: 8,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6,
-        zIndex: 4,
-        font: '12px system-ui, sans-serif',
-      }}
-    >
-      <span
-        title={title}
-        style={{
-          padding: '3px 8px',
-          borderRadius: 4,
-          background: preview ? 'rgba(201,138,20,0.92)' : 'rgba(40,44,50,0.85)',
-          color: preview ? '#1b1405' : '#cfd3d8',
-          fontWeight: preview ? 600 : 400,
-          border: preview ? '1px solid #e0a82e' : '1px solid #3a3f47',
-        }}
-      >
+    <div data-testid="render-detail" data-detail={preview ? 'preview' : 'full'} className="vp-detail">
+      <span title={title} className={preview ? 'vp-detail__label vp-detail__label--preview' : 'vp-detail__label'}>
         {label}
         {preview && detail.parts > 1 && detail.reduced < detail.parts ? ` · ${detail.reduced} of ${detail.parts}` : ''}
       </span>
       {preview && (
-        <button onClick={onRender} disabled={rendering} title="Render everything at full detail (F6)">
+        <Button size="sm" variant="primary" shortcut="F6" onClick={onRender} disabled={rendering} title="Render everything at full detail (F6)">
           Render
-        </button>
+        </Button>
       )}
     </div>
   );

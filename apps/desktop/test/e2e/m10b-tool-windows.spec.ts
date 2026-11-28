@@ -30,7 +30,7 @@ test.describe('M10b floating tool windows', () => {
     const props = scad.propertiesWindow();
     await expect(props).toBeVisible();
     await expect(props.getByTestId('window-title-bar')).toContainText('sphere');
-    await expect(props.getByRole('region', { name: 'Parameters' })).toContainText('r:');
+    await expect(props.getByRole('region', { name: 'Parameters' })).toContainText('r');
     await expect(props.getByRole('region', { name: 'Placement' })).toBeVisible();
     await expect(props.getByRole('region', { name: 'Appearance' })).toBeVisible();
     // It sits inside the viewport, in its top-left corner.
@@ -187,9 +187,9 @@ test.describe('M10b floating tool windows', () => {
     const vp = await scad.viewport();
     const sb = await shading.boundingBox();
     expect(sb!.y + sb!.height).toBeLessThanOrEqual(vp.y);
-    await shading.selectOption('wireframe');
-    await expect(shading).toHaveValue('wireframe');
-    await shading.selectOption('shaded');
+    await scad.chooseOption(shading, 'Wireframe');
+    await expect(shading).toHaveAttribute('data-value', 'wireframe');
+    await scad.chooseOption(shading, 'Shaded');
     // Sketch mode: one row too (Insert and the part tools step aside, the
     // hint sits over the viewport).
     await scad.button('XY').click();

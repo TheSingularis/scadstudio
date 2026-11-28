@@ -20,6 +20,17 @@ async function shot(scad: ScadApp, name: string): Promise<void> {
 const insert = (scad: ScadApp) => scad.page.getByRole('group', { name: 'Insert' });
 const param = (scad: ScadApp, name: string) => scad.page.getByLabel(`Parameter ${name}`, { exact: true });
 
+// M19a: the font picker's open popup, as [group label, option values] (the
+// option's value is the font name as written; its label is the display name).
+async function fontGroups(scad: ScadApp): Promise<[string, string[]][]> {
+  return scad.page.evaluate(() =>
+    [...document.querySelectorAll('.ui-listbox__group')].map((g) => [
+      g.querySelector('.ui-listbox__group-label')?.textContent ?? '',
+      [...g.querySelectorAll('[role=option]')].map((o) => o.getAttribute('data-value') ?? o.textContent ?? ''),
+    ]),
+  ) as Promise<[string, string[]][]>;
+}
+
 async function viewportInk(scad: ScadApp): Promise<number> {
   // Pixels that differ clearly from the viewport's background, a cheap
   // "something was drawn" measure.
@@ -41,8 +52,8 @@ test.describe('M15 text and fonts', () => {
     expect(await scad.source()).toContain('text("Text", size=10, font="Liberation Sans");');
     expect(await scad.selectedCall()).toBe('text');
     await expect(param(scad, 'text')).toHaveValue('Text');
-    await expect(param(scad, 'font')).toHaveValue('Liberation Sans');
-    await expect(param(scad, 'halign')).toHaveValue('left');
+    await expect(param(scad, 'font')).toHaveAttribute('data-value', 'Liberation Sans');
+    await expect(param(scad, 'halign')).toHaveAttribute('data-value', 'left');
     await scad.resetView();
     expect(await viewportInk(scad)).toBeGreaterThan(500);
     await shot(scad, '1-inserted-text');
@@ -53,10 +64,10 @@ test.describe('M15 text and fonts', () => {
     await scad.clickEditorLine(1);
     expect(await scad.selectedCall()).toBe('text');
     const font = param(scad, 'font');
-    await expect.poll(() => font.evaluate((el) => (el as HTMLSelectElement).querySelectorAll('optgroup').length)).toBeGreaterThan(0);
-    const groups = await font.evaluate((el) =>
-      [...(el as HTMLSelectElement).querySelectorAll('optgroup')].map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.value)]),
-    );
+    await font.click();
+    await expect(scad.page.locator('.ui-listbox__group').first()).toBeVisible();
+    const groups = await fontGroups(scad);
+    await scad.page.keyboard.press('Escape');
     expect(groups).toEqual([
       [
         'Bundled with ScadStudio',
@@ -64,14 +75,14 @@ test.describe('M15 text and fonts', () => {
       ],
       ['Installed on this computer', ['Source Code Pro']],
     ]);
-    const status = await scad.rendersAfter(() => font.selectOption('Source Code Pro'));
+    const status = await scad.rendersAfter(() => scad.chooseOption(font, 'Source Code Pro'));
     expect(status).toBe('Rendered');
     expect(await scad.source()).toContain('font="Source Code Pro"');
-    await expect(param(scad, 'font')).toHaveValue('Source Code Pro');
+    await expect(param(scad, 'font')).toHaveAttribute('data-value', 'Source Code Pro');
 
-    await scad.rendersAfter(() => param(scad, 'halign').selectOption('center'));
+    await scad.rendersAfter(() => scad.chooseOption(param(scad, 'halign'), 'center'));
     expect(await scad.source()).toMatch(/halign\s*=\s*"center"/);
-    await expect(param(scad, 'halign')).toHaveValue('center');
+    await expect(param(scad, 'halign')).toHaveAttribute('data-value', 'center');
     await shot(scad, '2-font-and-align');
   });
 
@@ -79,7 +90,7 @@ test.describe('M15 text and fonts', () => {
     const status = await scad.load('text("Hello", size=10, font="Not A Real Font:style=Bold");\n');
     expect(status).toBe('Rendered');
     await scad.clickEditorLine(1);
-    await expect(param(scad, 'font')).toHaveValue('Not A Real Font:style=Bold');
+    await expect(param(scad, 'font')).toHaveAttribute('data-value', 'Not A Real Font:style=Bold');
     await expect(scad.page.getByRole('note').filter({ hasText: 'Not installed here' })).toBeVisible();
     await shot(scad, '3-not-installed');
   });
@@ -94,10 +105,11 @@ test.describe('M15 text and fonts', () => {
     await scad.clickEditorLine(2);
     expect(await scad.selectedCall()).toBe('text');
     const font = param(scad, 'font');
-    await expect(font).toHaveValue('Source Code Pro');
-    await expect
-      .poll(() => font.evaluate((el) => [...(el as HTMLSelectElement).querySelectorAll('optgroup')].map((g) => g.label)))
-      .toEqual(['Bundled with ScadStudio', 'This project (use <font file>)']);
+    await expect(font).toHaveAttribute('data-value', 'Source Code Pro');
+    await font.click();
+    await expect(scad.page.locator('.ui-listbox__group').first()).toBeVisible();
+    expect((await fontGroups(scad)).map(([label]) => label)).toEqual(['Bundled with ScadStudio', 'This project (use <font file>)']);
+    await scad.page.keyboard.press('Escape');
     await expect(scad.page.getByRole('note').filter({ hasText: 'Not installed here' })).toHaveCount(0);
     await shot(scad, '4-project-font');
   });
@@ -135,7 +147,7 @@ test.describe('M15 text and fonts', () => {
     await expect(dialog).toBeVisible();
     const fontSelect = dialog.getByLabel('Editor font', { exact: true });
     await expect(fontSelect).toBeEnabled();
-    await fontSelect.selectOption('Source Code Pro');
+    await scad.chooseOption(fontSelect, 'Source Code Pro');
     await dialog.getByLabel('Editor font size').fill('18');
     await shot(scad, '7-settings');
     await dialog.getByRole('button', { name: 'Close settings' }).click();

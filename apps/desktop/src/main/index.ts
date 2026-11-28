@@ -1,11 +1,11 @@
-import { app, BrowserWindow, dialog, ipcMain, utilityProcess, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, utilityProcess, type IpcMainInvokeEvent } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { watch, type FSWatcher } from 'chokidar';
 import { collectDependencies, collectFontDependencies, defaultLibraryDirs } from './scadRender';
 import { BUNDLED_FONT_FACES, SystemFontIndex, fontFilesWanted, readFontFileFaces, type FontFace } from './fonts';
-import { SettingsStore, type AppSettings } from './settings';
+import { SettingsStore, nativeThemeSource, windowBackground, type AppSettings } from './settings';
 import { RenderHost, type RenderChild } from './renderHost';
 import { scanIncludes, scanModuleSources } from './moduleSources';
 import { PREVIEW_SEGMENT_CHOICES } from './previewDetail';
@@ -100,10 +100,11 @@ async function confirmDiscard(win: BrowserWindow | null, action: string): Promis
   return response === 0 ? 'save' : response === 1 ? 'discard' : 'cancel';
 }
 
-function createWindow(): void {
+function createWindow(backgroundColor: string): void {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
+    backgroundColor,
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,
@@ -324,7 +325,12 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('settings:get', () => settings.get());
-  ipcMain.handle('settings:update', (_event, patch: Partial<AppSettings>) => settings.update(patch));
+  ipcMain.handle('settings:update', async (_event, patch: Partial<AppSettings>) => {
+    const next = await settings.update(patch);
+    // M19a: native dialogs, scrollbars and the frame follow the theme.
+    nativeTheme.themeSource = nativeThemeSource(next.theme);
+    return next;
+  });
 
   // M8: the library files that can supply Custom toolbar tools for this
   // source (see moduleSources.ts), and start watching them.
@@ -411,10 +417,17 @@ app.whenReady().then(() => {
     BrowserWindow.fromWebContents(event.sender)?.close();
   });
 
-  createWindow();
+  // M19a: the saved theme decides the native theme and the window's first
+  // color (before the page paints).
+  const openWindow = async () => {
+    const { theme } = await settings.get();
+    nativeTheme.themeSource = nativeThemeSource(theme);
+    createWindow(windowBackground(theme, nativeTheme.shouldUseDarkColors));
+  };
+  void openWindow();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) void openWindow();
   });
 });
 

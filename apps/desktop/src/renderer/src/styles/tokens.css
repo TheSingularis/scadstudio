@@ -1,0 +1,208 @@
+/*
+ * M19a design tokens (PLAN.md "Design language and base UI (M19)").
+ *
+ * The only place renderer colors are written. Components read these custom
+ * properties; a unit test (test/unit/colorLiterals.test.ts) fails on a new
+ * hex or rgb() color in a .tsx file.
+ *
+ * Three color schemes, decided with Jordan 2026-11-28: Graphite (dark, the
+ * default), Paper (light) and Blueprint (blue-tinted dark, blue accent).
+ * "Match system" picks Graphite or Paper from the OS (theme.ts). Same layout
+ * and controls in all three. Text is at least 4.5:1 on its background and
+ * control outlines at least 3:1 (WCAG AA).
+ *
+ * Model colors (default mesh blue, selection amber, boolean roles) are not
+ * tokens: a model looks the same in every theme (M10a).
+ */
+
+:root {
+  /* Spacing: 4 px base. */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 24px;
+
+  --radius-sm: 3px;
+  --radius: 4px;
+  --radius-lg: 6px;
+  --radius-pill: 999px;
+
+  --font-ui: 'Inter Variable', Inter, system-ui, sans-serif;
+  --font-code: 'Fira Code Variable', 'Fira Code', ui-monospace, monospace;
+  --text-xs: 10px;
+  --text-sm: 11px;
+  --text-md: 12px;
+  --text-lg: 13px;
+  --text-xl: 15px;
+
+  --control-h: 26px;
+  --control-h-sm: 22px;
+
+  --motion: 120ms ease-out;
+
+  /* Axis colors, matching the gizmo, in every theme. */
+  --axis-x: #ef4444;
+  --axis-y: #22c55e;
+  --axis-z: #3b82f6;
+}
+
+/* Graphite: the default. Also what an unknown or missing data-theme gets.
+   The themes are keyed on <html data-theme>; any element with its own
+   data-theme shows its subtree in that theme (the control gallery). */
+:root,
+[data-theme='graphite'] {
+  color-scheme: dark;
+  --bg-app: #17181b;
+  --bg-panel: #1f2024;
+  --bg-raised: #26282d;
+  --bg-field: #141518;
+  --bg-editor: #1a1b1e;
+  --bg-button: #2a2c31;
+  --bg-hover: #2c2e33;
+  --bg-tooltip: #2f3238;
+  --chip-bg: #2a2c31;
+  --border: #33363c;
+  --border-control: #777c85;
+  --border-button: #43464d;
+  --border-window: #3a3d44;
+  --text: #e6e7ea;
+  --text-muted: #a1a5ad;
+  --text-faint: #7a7f88;
+  --accent: #e8a33d;
+  --on-accent: #1b1405;
+  --accent-text: #e8a33d;
+  --accent-soft: rgba(232, 163, 61, 0.16);
+  --row-selected: rgba(232, 163, 61, 0.1);
+  --info: #6cb0f0;
+  --info-bg: rgba(108, 176, 240, 0.16);
+  --danger: #f07067;
+  --danger-bg: rgba(240, 112, 103, 0.12);
+  --warn-bg: rgba(232, 163, 61, 0.12);
+  --success: #3fb950;
+  --experimental: #a371f7;
+  --scrim: rgba(0, 0, 0, 0.5);
+  --shadow-raised: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.55);
+  --viewport-top: #2a2d33;
+  --viewport-bottom: #1c1e22;
+  --viewport-grid: #353940;
+  --viewport-grid-major: #4a4f57;
+  --viewport-overlay: rgba(38, 40, 45, 0.92);
+
+  /* Code editor (Monaco) syntax colors. */
+  --syntax-keyword: #c79bf2;
+  --syntax-builtin: #7fd1c7;
+  --syntax-number: #e5c07b;
+  --syntax-string: #98c379;
+  --syntax-comment: #6b717a;
+  --syntax-identifier: #e6e7ea;
+  --syntax-special: #8cb8f0;
+  --syntax-punctuation: #a1a5ad;
+  --editor-line-selected: rgba(232, 163, 61, 0.1);
+  --editor-selection: rgba(108, 176, 240, 0.28);
+}
+
+[data-theme='paper'] {
+  color-scheme: light;
+  --bg-app: #f4f4f5;
+  --bg-panel: #ffffff;
+  --bg-raised: #ffffff;
+  --bg-field: #ffffff;
+  --bg-editor: #fcfcfd;
+  --bg-button: #ffffff;
+  --bg-hover: #f4f4f5;
+  --bg-tooltip: #ffffff;
+  --chip-bg: #f4f4f5;
+  --border: #e4e4e7;
+  --border-control: #85858d;
+  --border-button: #d4d4d8;
+  --border-window: #d4d4d8;
+  --text: #18181b;
+  --text-muted: #52525b;
+  --text-faint: #6b6b73;
+  --accent: #e8a33d;
+  --on-accent: #18181b;
+  --accent-text: #9a5b00;
+  --accent-soft: rgba(232, 163, 61, 0.22);
+  --row-selected: rgba(232, 163, 61, 0.14);
+  --info: #1a63ad;
+  --info-bg: #e8f1fb;
+  --danger: #c4312b;
+  --danger-bg: #fdeceb;
+  --warn-bg: #fdf3e2;
+  --success: #1a7f37;
+  --experimental: #7c3aed;
+  --scrim: rgba(24, 24, 27, 0.32);
+  --shadow-raised: 0 8px 24px rgba(24, 24, 27, 0.14);
+  --shadow-overlay: 0 16px 48px rgba(24, 24, 27, 0.22);
+  --viewport-top: #fafafa;
+  --viewport-bottom: #e9e9ec;
+  --viewport-grid: #d4d4d8;
+  --viewport-grid-major: #b4b4bb;
+  --viewport-overlay: rgba(255, 255, 255, 0.94);
+
+  --syntax-keyword: #7c3aed;
+  --syntax-builtin: #0e7c6b;
+  --syntax-number: #9a5b00;
+  --syntax-string: #3a7d1f;
+  --syntax-comment: #8a8a93;
+  --syntax-identifier: #18181b;
+  --syntax-special: #1a63ad;
+  --syntax-punctuation: #52525b;
+  --editor-line-selected: rgba(232, 163, 61, 0.16);
+  --editor-selection: rgba(26, 99, 173, 0.2);
+}
+
+[data-theme='blueprint'] {
+  color-scheme: dark;
+  --bg-app: #0f1620;
+  --bg-panel: #142030;
+  --bg-raised: #1a2a3e;
+  --bg-field: #0c131c;
+  --bg-editor: #111b28;
+  --bg-button: #1c2d42;
+  --bg-hover: #1c2d42;
+  --bg-tooltip: #1f3148;
+  --chip-bg: #1c2d42;
+  --border: #24364d;
+  --border-control: #5d7b9d;
+  --border-button: #33506f;
+  --border-window: #2c4260;
+  --text: #e3ecf7;
+  --text-muted: #9fb3cc;
+  --text-faint: #6f86a3;
+  --accent: #4a90d9;
+  --on-accent: #0a1420;
+  --accent-text: #7db4ee;
+  --accent-soft: rgba(74, 144, 217, 0.2);
+  --row-selected: rgba(74, 144, 217, 0.14);
+  --info: #7db4ee;
+  --info-bg: rgba(125, 180, 238, 0.16);
+  --danger: #f07067;
+  --danger-bg: rgba(240, 112, 103, 0.14);
+  --warn-bg: rgba(232, 163, 61, 0.14);
+  --success: #3fb950;
+  --experimental: #b79cf5;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --shadow-raised: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.6);
+  --viewport-top: #1b2b40;
+  --viewport-bottom: #101a27;
+  --viewport-grid: #2a3f5a;
+  --viewport-grid-major: #3b5677;
+  --viewport-overlay: rgba(26, 42, 62, 0.92);
+
+  --syntax-keyword: #c79bf2;
+  --syntax-builtin: #7fd1c7;
+  --syntax-number: #f2c57c;
+  --syntax-string: #a6d189;
+  --syntax-comment: #5f7896;
+  --syntax-identifier: #e3ecf7;
+  --syntax-special: #8ec2f5;
+  --syntax-punctuation: #9fb3cc;
+  --editor-line-selected: rgba(74, 144, 217, 0.14);
+  --editor-selection: rgba(125, 180, 238, 0.28);
+}

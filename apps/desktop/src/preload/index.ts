@@ -47,6 +47,8 @@ export interface AppSettings {
   // M18: see src/main/settings.ts.
   previewMode: 'auto' | 'always' | 'off';
   previewSegments: number;
+  // M19a: see src/main/settings.ts.
+  theme: 'graphite' | 'paper' | 'blueprint' | 'system';
 }
 
 // M18: a render's mesh, whether a preview lowered its curve detail, and the

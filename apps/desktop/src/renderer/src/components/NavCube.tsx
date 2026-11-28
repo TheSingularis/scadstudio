@@ -1,3 +1,4 @@
+import { readToken } from '../theme';
 import { useEffect, useMemo, useState } from 'react';
 import { GizmoHelper } from '@react-three/drei';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
@@ -54,26 +55,35 @@ const CORNERS: Vec3[] = [
   [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1],
 ];
 
-const FACE_COLOR = '#dcdcdc';
+// M19a: the faces are drawn in the theme's colors (raised surface, control
+// outline, muted label); the hover tint stays the same in every theme.
 const HOVER_TINT = '#8fbbe8';
+interface FaceColors {
+  face: string;
+  edge: string;
+  text: string;
+}
+function faceColors(): FaceColors {
+  return { face: readToken('--bg-raised') || 'lightgray', edge: readToken('--border-control') || 'gray', text: readToken('--text-muted') || 'black' };
+}
 const CUBE_SIZE_PX = 60;
 // Distance of the cube's center from the canvas's top and right edges.
 // Shared with Viewport.tsx's HTML overlay (step arrows, shading dropdown),
 // which positions itself around that same center.
 export const NAV_CUBE_MARGIN_PX = 90;
 
-function faceTexture(label: string): CanvasTexture {
+function faceTexture(label: string, colors: FaceColors): CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = FACE_COLOR;
+  ctx.fillStyle = colors.face;
   ctx.fillRect(0, 0, 128, 128);
-  ctx.strokeStyle = '#666';
+  ctx.strokeStyle = colors.edge;
   ctx.lineWidth = 4;
   ctx.strokeRect(0, 0, 128, 128);
-  ctx.fillStyle = '#222';
-  ctx.font = `bold ${label.length > 5 ? 20 : 24}px sans-serif`;
+  ctx.fillStyle = colors.text;
+  ctx.font = `600 ${label.length > 5 ? 20 : 24}px "Inter Variable", Inter, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, 64, 66);
@@ -85,9 +95,10 @@ function faceTexture(label: string): CanvasTexture {
 // Y-up framing and would print RIGHT/LEFT sideways and BACK upside-down here):
 // the plane's local +X/+Y/+Z become the view's screen-right/screen-up/
 // direction, so each label reads upright exactly when its face is clicked.
-function CubeFace({ view, label, onPick }: { view: NamedView; label: string; onPick: (view: CameraView) => void }) {
+function CubeFace({ view, label, onPick, theme }: { view: NamedView; label: string; onPick: (view: CameraView) => void; theme: string }) {
   const [hover, setHover] = useState(false);
-  const texture = useMemo(() => faceTexture(label), [label]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const texture = useMemo(() => faceTexture(label, faceColors()), [label, theme]);
   useEffect(() => () => texture.dispose(), [texture]);
   const { position, quaternion } = useMemo(() => {
     const normal = new Vector3(...NAMED_VIEWS[view].direction);
@@ -150,7 +161,7 @@ function CubeHotspot({ axes, onPick }: { axes: Vec3; onPick: (view: CameraView) 
 // corresponding view; the caller decides how to animate there. drei's own
 // GizmoViewcube isn't used directly because its labels and face order assume
 // three.js's Y-up convention.
-export function NavCube({ onPick, disabled }: { onPick: (view: CameraView) => void; disabled: boolean }) {
+export function NavCube({ onPick, disabled, theme = 'graphite' }: { onPick: (view: CameraView) => void; disabled: boolean; theme?: string }) {
   const gl = useThree((state) => state.gl);
   const pick = (view: CameraView) => {
     if (!disabled) onPick(view);
@@ -167,7 +178,7 @@ export function NavCube({ onPick, disabled }: { onPick: (view: CameraView) => vo
         }}
       >
         {FACES.map(({ view, label }) => (
-          <CubeFace key={view} view={view} label={label} onPick={pick} />
+          <CubeFace key={view} view={view} label={label} onPick={pick} theme={theme} />
         ))}
         {[...EDGES, ...CORNERS].map((axes) => (
           <CubeHotspot key={axes.join(',')} axes={axes} onPick={pick} />

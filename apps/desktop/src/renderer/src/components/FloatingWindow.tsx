@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Button } from './ui/Button';
+import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon } from './ui/icons';
 
 // M10b: one floating window over the 3D viewport, like Onshape's feature
 // dialogs. Every tool's UI uses it: the booleans, the extrudes, Distance /
@@ -20,6 +22,9 @@ export interface FloatingWindowProps {
   title: ReactNode;
   // Extra content in the title bar, after the title (a badge, a count).
   badge?: ReactNode;
+  // M19a: a small icon before the title, and faint text after it.
+  icon?: ReactNode;
+  subtitle?: ReactNode;
   // Where position (and collapsed state) is remembered.
   storageKey: string;
   // Accessible name of the window (role="dialog"); defaults to the title
@@ -155,30 +160,17 @@ export function FloatingWindow(props: FloatingWindowProps) {
       aria-label={label}
       data-testid={props.testId}
       data-floating-window={storageKey}
+      data-collapsed={collapsed ? 'true' : undefined}
+      className="ui-window"
       // Clicks and drags inside the window never reach the 3D view under it.
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.stopPropagation()}
-      style={{
-        position: 'absolute',
-        left: state.x,
-        top: state.y,
-        zIndex: 20,
-        width: props.width ?? 290,
-        maxHeight: `calc(100% - ${MARGIN * 2}px)`,
-        display: 'flex',
-        flexDirection: 'column',
-        background: 'rgba(31, 42, 51, 0.97)',
-        color: '#ddd',
-        fontSize: 12,
-        fontFamily: 'sans-serif',
-        border: '1px solid #3d5366',
-        borderRadius: 6,
-        boxShadow: '0 4px 16px rgba(0,0,0,0.45)',
-      }}
+      style={{ left: state.x, top: state.y, width: props.width ?? 290, maxHeight: `calc(100% - ${MARGIN * 2}px)` }}
     >
       <div
         data-testid="window-title-bar"
+        className="ui-window__title"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -188,78 +180,89 @@ export function FloatingWindow(props: FloatingWindowProps) {
           place(DEFAULT_POSITION, true);
         }}
         title="Drag to move. Double-click to put it back in the corner."
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          padding: '5px 6px 5px 10px',
-          background: '#25374a',
-          borderBottom: collapsed ? 'none' : '1px solid #3d5366',
-          borderRadius: collapsed ? 6 : '6px 6px 0 0',
-          cursor: 'move',
-          userSelect: 'none',
-          flex: 'none',
-        }}
       >
-        <strong style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{props.title}</strong>
+        {props.icon && (
+          <span className="ui-window__icon" aria-hidden>
+            {props.icon}
+          </span>
+        )}
+        <strong className="ui-window__name">{props.title}</strong>
+        {props.subtitle && <span className="ui-window__subtitle">{props.subtitle}</span>}
         {props.badge}
         <span style={{ flex: 1 }} />
         {props.collapsible && (
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
             aria-label={collapsed ? 'Expand window' : 'Collapse window'}
             aria-expanded={!collapsed}
             onClick={toggleCollapsed}
-            style={titleButton}
             title={collapsed ? 'Expand' : 'Collapse to the title bar'}
           >
-            {collapsed ? '▸' : '▾'}
-          </button>
+            {collapsed ? <ChevronDownIcon /> : <ChevronUpIcon />}
+          </Button>
         )}
         {props.onClose && (
-          <button aria-label="Close window" onClick={props.onClose} style={titleButton} title="Close (Esc)">
-            ×
-          </button>
+          <Button variant="ghost" size="sm" iconOnly aria-label="Close window" onClick={props.onClose} title="Close (Esc)">
+            <CloseIcon />
+          </Button>
         )}
       </div>
       {!collapsed && (
         <>
-          <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', minHeight: 0 }}>{props.children}</div>
-          {props.footer && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, padding: '6px 10px', borderTop: '1px solid #3d5366', flex: 'none' }}>{props.footer}</div>
-          )}
+          <div className="ui-window__body">{props.children}</div>
+          {props.footer && <div className="ui-window__footer">{props.footer}</div>}
         </>
       )}
     </div>
   );
 }
 
-const titleButton: React.CSSProperties = {
-  background: 'none',
-  border: 'none',
-  color: '#ccc',
-  cursor: 'pointer',
-  fontSize: 14,
-  lineHeight: 1,
-  padding: '0 4px',
-};
-
 // A labeled row inside a window: the label on the left, the control(s) on
 // the right. Used by every tool so the windows line up the same way.
 export function WindowRow({ label, children, title }: { label: ReactNode; children: ReactNode; title?: string }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }} title={title}>
-      <span style={{ opacity: 0.7, minWidth: 64 }}>{label}</span>
-      <span style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>{children}</span>
+    <div className="ui-row" title={title}>
+      <span className="ui-row__label">{label}</span>
+      <span className="ui-row__controls">{children}</span>
     </div>
   );
 }
 
-// A titled group of rows inside a window.
-export function WindowSection({ title, children }: { title: string; children: ReactNode }) {
+function readSectionCollapsed(title: string): boolean {
+  try {
+    return localStorage.getItem(`scadstudio.section.${title}`) === 'collapsed';
+  } catch {
+    return false;
+  }
+}
+
+// A titled group of rows inside a window. M19a: the title folds the
+// section away (remembered per title).
+export function WindowSection({ title, children, collapsible = true }: { title: string; children: ReactNode; collapsible?: boolean }) {
+  const [collapsed, setCollapsed] = useState(() => collapsible && readSectionCollapsed(title));
+  const toggle = () => {
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(`scadstudio.section.${title}`, c ? 'open' : 'collapsed');
+      } catch {
+        // Storage unavailable: the choice lasts for this session only.
+      }
+      return !c;
+    });
+  };
   return (
-    <section aria-label={title} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.6, opacity: 0.55 }}>{title}</div>
-      {children}
+    <section aria-label={title} className="ui-window__section">
+      {collapsible ? (
+        <button type="button" className="ui-section-head" aria-expanded={!collapsed} onClick={toggle}>
+          {collapsed ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+          {title}
+        </button>
+      ) : (
+        <div className="ui-section-head">{title}</div>
+      )}
+      {!collapsed && children}
     </section>
   );
 }
