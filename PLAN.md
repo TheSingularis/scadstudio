@@ -134,7 +134,7 @@ Two distinct kinds of constraint, handled very differently, both persisting into
 - **M15 — `text()` and font support (v1, added 2026-10-16)**: `text()` is the one 2D primitive that cannot render today, because the `openscad-wasm@0.0.4` bundle in use doesn't ship fonts (see "M0 spike results", engine-integration finding 2). Needs a spike first: either an `openscad-wasm` build that bundles a font set, or another way to register fonts in its virtual filesystem; then a Text tool in the toolbar and the sketch toolset. Scope and open questions in "v1 scope detail" below.
 - **M17 — Sketch tools, round 2 (post-v1, added 2026-11-26)**: the sketch items from "v1 scope detail" that M7.5 did not build, plus M7.5's own deferred list. Jordan decided on 2026-11-26 that they get their own milestone after v1 rather than going into M10. Scope: slot, ellipse, regular polygon and center-based arc; `projection()` to seed a sketch from a face; mirror and pattern of a sketch; tangent arcs; drawn circles/arcs remembered as curves after commit; dragging an edge as a unit; a live extrude preview while editing a sketch. (The 2D corner fillet/chamfer on a vertex moved to M13, Jordan 2026-11-26.) Added 2026-11-26 (Jordan, see "Sketch mode follow-ups"): extrude each shape or region of a sketch separately, like Onshape, with the extrude staying linked to the sketch (to be fleshed out before building), and extruding a picked face of a solid.
 - **M18 — Fast preview and full render (v1, added 2026-11-27)**: edits render heavy parts at reduced curve detail (a quick preview), and a Render button / F6 renders everything at full detail, like OpenSCAD's F5/F6. Decided by Jordan 2026-11-27; built right after M10a, released as `beta-v0.1.8`. Export is not part of it. See "Fast preview and full render (M18)".
-- **M19 — Design language and base UI (v1, raised 2026-11-28, plan pending Jordan's answers)**: design tokens, light and dark themes, a styled control set (buttons, the value/variable field with ƒx, selects, menus, tooltips, window chrome), an in-window menu bar, and the toolbar regrouped with icons and switching by 2D/3D selection. Proposed as two releases, M19a and M19b, right after M10b. See "Design language and base UI (M19)".
+- **M19 — Design language and base UI (v1, raised 2026-11-28; look decided, slot pending)**: design tokens, three color themes (Graphite default, Paper, Blueprint), a styled control set (buttons, the value/variable field with ƒx, selects, menus, tooltips, window chrome), an in-window menu bar, and the toolbar regrouped with labeled icons and switching by 2D/3D selection. Proposed as two releases, M19a and M19b, right after M10b. See "Design language and base UI (M19)".
 
 **Build order from here (reordered 2026-10-16 and again 2026-11-26, numbers unchanged to avoid another renumbering):** ~~finish M7.5 (richer sketch tools and several profiles per sketch)~~ done 2026-11-22 → ~~M8 custom-module toolbar~~ done 2026-11-24 → ~~M9 drill-in navigation~~ done 2026-11-25 → ~~M15 text/fonts~~ built 2026-11-25 (see "M15 build notes") → ~~M11 directional constraints~~ built 2026-11-25 (see "M11 build notes") → ~~M10a render feedback and true colors~~ released beta-v0.1.7 2026-11-27 (see "M10a build notes") → ~~M18 fast preview and full render~~ released beta-v0.1.8 2026-11-27 (see "M18 build notes") → M10b floating tool windows → M13 BOSL2 fillets/chamfers → M10c drill-in navigation → M10d Distance face picking → M10e undo, errors and file safety → M10f final sweep (decided by Jordan 2026-11-26; see "M10 breakdown into sub-milestones"). M12 (solver constraints), M16 (OpenRSCAD engine experiment, proposed in PR #22) and M17 (sketch tools, round 2) are post-v1, with M12 before M17 so M17's sketch tools can use real constraints (Jordan, 2026-11-26), and M14 (keybinds) stays a stretch goal. **v1 = M0–M11 + M13 + M15 + M18** (M10 = M10a–M10f).
 
@@ -387,7 +387,15 @@ Estimated size: one PR. The CSG rewrite and two-pass render in the render proces
 4. **When preview kicks in**: Auto, only for slow parts (recommended), or every edit like OpenSCAD's F5? *Jordan asked for the best option → Auto, 2 s threshold.*
 5. **Preview detail**: cap curves at 24 segments (recommended; 16 is faster, 32 closer to the real shape), and should it be in Settings? *Jordan: same as 4 → 24, in Settings.*
 
-## Design language and base UI (M19, raised by Jordan 2026-11-28; plan, decisions pending)
+## Design language and base UI (M19, raised by Jordan 2026-11-28; look decided 2026-11-28, slot pending)
+
+**Decided by Jordan, 2026-11-28**, from the mockups on the design canvas (https://claude.ai/artifact/8ABKWNJSW121QFVpVdtuiH):
+1. **Direction A (Graphite) is the default look and layout**: dark, with amber as the active color, and the window layout from mockup A (menu bar in the top bar, toolbar, Variables/Parts panel, editor, viewport with the floating Properties window).
+2. **The other two color schemes become theme options**, not separate designs: **Paper** (light) and **Blueprint** (blue-tinted dark, blue accent for controls, amber kept for selected parts). Same layout and controls in all three.
+3. **The control set is approved** as drawn (buttons, segmented choices, the ValueField and its states, vector and angle fields, toggles, color field, menus, tooltips, callouts).
+4. **Toolbar style #2: an icon with a short label under each tool**, groups separated by dividers (not icon-only).
+
+Still open: the slot and the remaining technical questions (see "Questions for Jordan").
 
 Jordan (2026-11-28): "up next can we tackle reworking much of the base UI; buttons, variable fields, menus, themes, design language as a whole". This section is the plan: what the UI is made of today (checked in the code on `main` at 832b668 and on PR #32's M10b branch), a proposed design language, the control set, how to migrate without a big-bang rewrite, where it slots, and the questions for Jordan with a recommendation for each. It absorbs two M10 backlog entries Jordan raised while hand-testing M10b: "Styled fields, variables and buttons" and "Toolbar follows the selection's kind, 2D or 3D" (both added to the backlog by PR #32).
 
@@ -409,7 +417,7 @@ Jordan (2026-11-28): "up next can we tackle reworking much of the base UI; butto
 
 Principles: the model is the star, so the chrome is quiet (neutral greys, one accent, no gradients on controls); **amber means "active"** everywhere (selected part, active tool, toggled option, primary action, focus), matching the brand and the viewport's selection color; code-ish things look like code (values, expressions and variable names in a monospace face); compact desktop density (Onshape/Fusion, not web-form spacing).
 
-**Tokens** (CSS custom properties in `src/renderer/src/styles/tokens.css`, one set per theme under `:root[data-theme="dark"]` / `[data-theme="light"]`; components use only tokens). Contrast checked against WCAG AA: text ≥ 4.5:1, control borders ≥ 3:1.
+**Tokens** (CSS custom properties in `src/renderer/src/styles/tokens.css`, one set per theme under `:root[data-theme="graphite"]`, `[data-theme="paper"]` and `[data-theme="blueprint"]`; components use only tokens). The table gives Graphite ("Dark") and Paper ("Light"); Blueprint follows it. Contrast checked against WCAG AA: text ≥ 4.5:1, control borders ≥ 3:1.
 
 | Token | Dark | Light | Use |
 | --- | --- | --- | --- |
@@ -432,7 +440,9 @@ Principles: the model is the star, so the chrome is quiet (neutral greys, one ac
 | `--viewport-bg` | `#2A2D33` → `#1C1E22` | `#FAFAFA` → `#E9E9EC` | Viewport background (subtle vertical gradient) |
 | `--viewport-grid` / `-major` | `#3A3E45` / `#4A4F57` | `#D4D4D8` / `#B4B4BB` | Grid lines |
 
-Model colors are not tokens: the default mesh blue, the selection amber, hover and boolean roles stay as M10a defined them, so a model looks the same in both themes. Monaco gets two themes (`scadstudio-dark`, `scadstudio-light`) built from the same tokens plus a syntax palette.
+**Blueprint** (decided as a theme option): `--bg-app` `#0F1620`, `--bg-panel` `#142030`, `--bg-raised` `#1A2A3E`, `--bg-field` `#0C131C`, `--border` `#24364D`, `--border-control` `#4F6B8C` (3.4:1), `--text` `#E3ECF7` (13.8:1), `--text-muted` `#9FB3CC` (7.7:1), `--text-faint` `#6F86A3`, `--accent` `#4A90D9` with `--on-accent` `#0A1420` (5.5:1), `--accent-text` `#7DB4EE` (7.5:1), viewport `#1B2B40` → `#101A27`, grid `#2A3F5A`. In Blueprint the accent (active tool, toggles, primary buttons, focus) is blue; the viewport's selected part stays amber, as in every theme.
+
+Model colors are not tokens: the default mesh blue, the selection amber, hover and boolean roles stay as M10a defined them, so a model looks the same in every theme. Monaco gets one theme per color scheme (`scadstudio-graphite`, `-paper`, `-blueprint`) built from the same tokens plus a syntax palette.
 
 - **Spacing**: 4 px base: `--space-1..7` = 2, 4, 6, 8, 12, 16, 24.
 - **Radius**: `--radius-sm` 3 (chips, checkboxes), `--radius` 4 (buttons, fields), `--radius-lg` 6 (windows, menus, dialogs), `--radius-pill`.
@@ -466,13 +476,13 @@ Built on **Base UI** (`@base-ui/react`, MUI's unstyled, accessible primitives; v
 
 - **In-window menu bar** at the left of the top bar: File (New, Open, Open Recent, Save, Save As, Reload from disk, Quit), Edit (Undo, Redo, Delete, Select All, Find in code), View (Theme, Shading, Reset View, Focus, Show Variables, Show grid), Insert (every Insert tool, Custom modules submenu), Sketch, Render (Render F6, Quick preview options), Help (Keyboard shortcuts, About, Report an issue). Built with Base UI's Menubar so it uses our look in both themes; Electron's default menu is removed (`Menu.setApplicationMenu(null)`), while Ctrl+S / F6 / etc. keep working. The window keeps its normal OS title bar (a custom frameless title bar is a separate, later idea).
 - **Top bar** becomes: menu bar · file name and dirty dot · (center) render state badge · (right) theme toggle, Settings. Open/Save/Save As/Reset View/Focus buttons leave the top bar (menus, shortcuts, and Focus moves next to the nav cube).
-- **Toolbar** becomes icon buttons with tooltips, in groups separated by thin dividers (Insert · Sketch · Operate · Constrain), with a group label shown only when the window is wide enough. Custom modules keep their filter box, as a toolbar dropdown when there are many.
+- **Toolbar** (decided 2026-11-28, style #2): each tool is an icon with a short label under it (about 50 px wide, 48 px tall; the bar is 58 px), groups separated by thin dividers (Insert · Sketch · the 2D/3D group), tooltips still give the shortcut and one line of help. When the window is too narrow for every label, the least-used tools of a group fold into a ⋯ overflow menu at the group's end rather than dropping the labels. Custom modules keep their filter box, as a toolbar dropdown when there are many.
 - **Contextual toolbar (2D/3D)**, as decided with Jordan on 2026-11-27: with a 2D selection (sketch, square, circle, text) the Operate group shows Extrude, Revolve, Offset, Edit Sketch; with a 3D selection it shows Boolean, Pattern, Distance/Align and (M13) Fillet/Chamfer; with nothing selected, Insert and Sketch only. Uses `NodeMesh.flat` as the 2D test, as M10b's Extrude rule does. Tools that don't fit are hidden, not greyed, so the bar stays short; the full list is always in the menus.
 - **Right-click on a part** in the viewport or code: Edit parameters, Focus, Make variable…, Go to definition, Hide/Show only/Highlight (modifiers), Delete.
 
 ### Themes
 
-Dark, Light, and **Match system** (the default), in Settings > Appearance and View > Theme. The choice is saved with the other settings and also sets Electron's `nativeTheme.themeSource`, so native file dialogs and scrollbars match. Switching is instant (CSS variables plus a Monaco `setTheme`), no reload. The viewport background and grid follow the theme; model colors don't. E2E tests pin `dark` so pixel samples stay stable, and one spec checks both themes render.
+Decided 2026-11-28: **Graphite** (the default), **Paper** (light) and **Blueprint**, plus **Match system** (Graphite when the OS is dark, Paper when it is light), in Settings > Appearance and View > Theme. The choice is saved with the other settings and also sets Electron's `nativeTheme.themeSource`, so native file dialogs and scrollbars match. Switching is instant (CSS variables plus a Monaco `setTheme`), no reload. The viewport background and grid follow the theme; model colors don't. E2E tests pin `graphite` so pixel samples stay stable, and one spec checks that every theme renders.
 
 ### Migration, step by step
 
@@ -501,9 +511,9 @@ Proposed slot: **right after M10b**, before M13, because M13 part 2 (the Fillet/
 
 1. **Slot**: right after M10b, before M13 (recommended: M13's window and M10c's tree get built once, in the new controls); or after M13; or as part of M10f at the end.
 2. **One release or two**: M19a (look and controls) then M19b (menus and toolbar) (recommended: smaller PRs to hand-test, and the look can be judged before the toolbar changes); or one M19.
-3. **Themes**: Dark + Light + Match system, default Match system (recommended); or dark only for now.
-4. **Accent**: amber as the one accent for everything active (recommended: it is the brand color and already the selection color); or blue for UI controls and amber only for model selection.
-5. **Toolbar**: icons with tooltips, labels only on group headers when there's room (recommended, like Onshape); or icon + label under each; or text only, restyled.
+3. ~~**Themes**~~ *Decided 2026-11-28: Graphite default, Paper and Blueprint as options (plus Match system).*
+4. ~~**Accent**~~ *Decided 2026-11-28: amber in Graphite and Paper; Blueprint's blue accent is available as a theme.*
+5. ~~**Toolbar**~~ *Decided 2026-11-28: icon + label under each tool (style #2).*
 6. **Menus**: in-window menu bar in our style, replacing Electron's default menu, keeping the OS title bar (recommended); or a native Electron menu (OS-styled, can't follow our theme on Linux); or a custom frameless title bar with the menus in it (more work, window-control quirks on Linux).
 7. **Base UI as the primitive layer** with our own CSS (recommended: accessible menus/select/tooltip/number field we don't have to write, unstyled so the look is ours, actively maintained, imported per component); or hand-roll every control; or a styled kit (shadcn/Tailwind), which brings its own look and a CSS toolchain.
 8. **UI font**: bundled Inter for UI + Fira Code for values (recommended: same look on Windows and every Linux distro); or the OS's system font.
