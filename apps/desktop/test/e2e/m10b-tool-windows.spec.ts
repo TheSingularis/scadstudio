@@ -197,7 +197,12 @@ test.describe('M10b floating tool windows', () => {
     await expect(scad.page.getByTestId('sketch-hint')).toContainText('click the center');
     const sketchTops = await scad.page.evaluate(() => {
       const row = document.querySelector('[aria-label="Sketch tools"]')?.closest('div');
-      return row ? [...row.querySelectorAll('button, select, input')].map((b) => Math.round(b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2)) : [];
+      // (Not the dropdowns' hidden form inputs, which take no space.)
+      return row
+        ? [...row.querySelectorAll('button, select, input')]
+            .filter((b) => b.getBoundingClientRect().height > 4)
+            .map((b) => Math.round(b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2))
+        : [];
     });
     expect(sketchTops.length).toBeGreaterThan(8);
     expect(Math.max(...sketchTops) - Math.min(...sketchTops), `sketch row centers: ${sketchTops.join(', ')}`).toBeLessThan(8);

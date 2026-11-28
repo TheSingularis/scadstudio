@@ -43,7 +43,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         </span>
       )}
       {children}
-      {shortcut && <kbd className="ui-kbd">{shortcut}</kbd>}
+      {shortcut && (
+        <kbd className="ui-kbd" aria-hidden>
+          {shortcut}
+        </kbd>
+      )}
     </button>
   );
 });

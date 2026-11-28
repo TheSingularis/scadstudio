@@ -3170,7 +3170,7 @@ function ParamField({
       : undefined;
   const makeVariableLabel = `Make ${field.label} a variable`;
   const rowLabel = (
-    <span className={field.param?.required ? 'ui-field__message--error' : undefined} style={unset ? { fontStyle: 'italic' } : undefined}>
+    <span className={field.param?.required ? 'ui-field__message--error' : undefined} style={unset ? { fontStyle: 'italic' } : undefined} data-param-label={field.label}>
       {field.label}
     </span>
   );
@@ -3190,8 +3190,8 @@ function ParamField({
       );
       break;
     case 'number':
-    case 'angle':
-      return (
+    case 'angle': {
+      const valueField = (
         <ValueField
           label={rowLabel}
           labelWidth={64}
@@ -3208,6 +3208,27 @@ function ParamField({
           onCommit={onCommit}
         />
       );
+      if (field.widget !== 'angle') return valueField;
+      // An angle (a parameter used inside rotate()) also gets a 0-360 slider.
+      return (
+        <div className="ui-param-angle">
+          {valueField}
+          <input
+            type="range"
+            className="ui-range"
+            aria-label={`${label} slider`}
+            disabled={disabled}
+            min={Math.min(0, Number(shown) || 0)}
+            max={Math.max(360, Number(shown) || 0)}
+            step={1}
+            key={shown}
+            defaultValue={Number(shown) || 0}
+            onPointerUp={(e) => onCommit(e.currentTarget.value)}
+            onKeyUp={(e) => onCommit(e.currentTarget.value)}
+          />
+        </div>
+      );
+    }
     case 'xyz': {
       const parts = parseVec3(shown) ?? ['0', '0', '0'];
       const current = unset ? null : (parseVec3(field.valueText!) ?? parts);

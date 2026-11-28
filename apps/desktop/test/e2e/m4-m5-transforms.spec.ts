@@ -58,7 +58,7 @@ test.describe('M5 transforms, insertion and parameters', () => {
     for (const mode of ['Rotate', 'Scale', 'Move']) {
       await scad.button(mode).click();
       await scad.page.waitForTimeout(300);
-      await expect(scad.button(mode)).toHaveCSS('font-weight', '700');
+      await expect(scad.button(mode)).toHaveAttribute('aria-pressed', 'true');
       expect((await scad.axisHandle('x')).count, `${mode} gizmo X handle`).toBeGreaterThan(20);
     }
     await scad.button('Rotate').click();

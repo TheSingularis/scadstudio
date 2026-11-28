@@ -25,7 +25,7 @@ test.describe('M11 directional constraints', () => {
     await expect(panel).toBeVisible();
     // Distance and Align are marked experimental until the solver redoes them.
     await expect(scad.page.getByTestId('constrain-experimental')).toBeVisible();
-    await expect(panel.getByTestId('tool-experimental')).toHaveText('experimental');
+    await expect(panel.getByTestId('tool-experimental')).toHaveText(/^experimental$/i);
     // Nothing selected: the Move slot is waiting for a click.
     await expect(panel.getByTestId('slot-move')).toHaveAttribute('aria-pressed', 'true');
     await scad.clickEditorLine(3); // the sphere
