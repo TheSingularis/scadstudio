@@ -85,12 +85,15 @@ test.describe('M19a new look', () => {
     await expect(h).toHaveValue('20');
     const label = scad.page.locator('.ui-value', { has: h }).locator('.ui-value__label');
     const box = (await label.boundingBox())!;
-    const y = box.y + box.height / 2;
+    // Whole pixels, so the step count can't round either way.
+    const x0 = Math.round(box.x + 4);
+    const y = Math.round(box.y + box.height / 2);
     await scad.rendersAfter(async () => {
-      await scad.page.mouse.move(box.x + 4, y);
+      await scad.page.mouse.move(x0, y);
       await scad.page.mouse.down();
-      // 4 px a step: 40 px right is +10, in small moves like a real drag.
-      for (let dx = 4; dx <= 40; dx += 4) await scad.page.mouse.move(box.x + 4 + dx, y);
+      // 4 px a step: 42 px right is +10, in small moves like a real drag.
+      for (let dx = 4; dx <= 40; dx += 4) await scad.page.mouse.move(x0 + dx, y);
+      await scad.page.mouse.move(x0 + 42, y);
       await scad.page.mouse.up();
     });
     await expect.poll(() => scad.source()).toBe('cylinder(h = 30, r = 5);\n');
