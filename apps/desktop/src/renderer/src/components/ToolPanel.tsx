@@ -97,8 +97,8 @@ const experimentalBadge = (
 
 // A tool window's number: edited live (the preview below follows each
 // keystroke), stepped with the arrows, scrubbed by its row label.
-function ToolNumber({ label, value, onChange, placeholder, suffix, title }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; suffix?: string; title?: string }) {
-  return <ValueField aria-label={label} value={value} live onCommit={onChange} placeholder={placeholder} suffix={suffix} title={title} width={96} />;
+function ToolNumber({ label, value, onChange, placeholder, suffix, title, min }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; suffix?: string; title?: string; min?: number }) {
+  return <ValueField aria-label={label} value={value} live onCommit={onChange} placeholder={placeholder} suffix={suffix} title={title} width={96} min={min} />;
 }
 
 function RelateFields({ tool, labelOf, onChange }: { tool: RelateToolState; labelOf: ToolPanelProps['labelOf']; onChange: (t: ToolState) => void }) {
@@ -159,7 +159,7 @@ function PatternFields({ tool, labelOf, onChange, gapAvailable }: { tool: Patter
         <Choice label="Axis" value={tool.axis} options={AXES.map((a, i) => ({ value: i as 0 | 1 | 2, label: a }))} onChange={(axis) => onChange({ ...tool, axis })} />
       </WindowRow>
       <WindowRow label="Count">
-        <ToolNumber label="Count" value={tool.count} onChange={(count) => onChange({ ...tool, count })} />
+        <ToolNumber label="Count" min={1} value={tool.count} onChange={(count) => onChange({ ...tool, count })} />
       </WindowRow>
       {tool.mode === 'linear' ? (
         <WindowRow label="Spacing">
@@ -250,7 +250,7 @@ function ExtrudeFields({ tool, labelOf, onChange }: { tool: ExtrudeToolState; la
       {tool.op === 'linear_extrude' ? (
         <>
           <WindowRow label="Height">
-            <ToolNumber label="Extrude height" value={tool.height} onChange={(height) => onChange({ ...tool, height })} />
+            <ToolNumber label="Extrude height" min={0} value={tool.height} onChange={(height) => onChange({ ...tool, height })} />
           </WindowRow>
           <WindowRow label="Twist" title="Degrees the profile turns over the height (empty or 0 for none)">
             <ToolNumber label="Extrude twist" suffix="°" placeholder="0" value={tool.twist} onChange={(twist) => onChange({ ...tool, twist })} />

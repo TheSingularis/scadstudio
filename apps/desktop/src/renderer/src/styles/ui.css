@@ -1594,3 +1594,29 @@ input.ui-text-sm {
 .ui-param-angle .ui-range {
   margin-left: 68px;
 }
+
+/* Variables panel: the value field's label is the variable's name (drag to
+   scrub, click to rename). */
+.ui-value.var-row__field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.var-row__field .ui-value__label {
+  flex: 1 1 auto;
+  min-width: 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-code);
+  font-size: var(--text-md);
+  color: var(--text);
+}
+.var-row__field .ui-value__label[role='button']:hover:not([aria-disabled]) {
+  color: var(--accent-text);
+}
+.var-row__field .ui-value__col {
+  flex: 0 0 96px;
+}
+.var-row__field .ui-field {
+  width: 100%;
+}

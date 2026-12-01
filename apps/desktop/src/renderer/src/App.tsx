@@ -68,7 +68,7 @@ import {
 import { remapIndices, type NodeFingerprint } from './nodeIdentity';
 import { BUILTIN_SIGNATURES, BUILTIN_TOOL_DEFINITIONS, LIST_UNSET_BUILTINS, addUseDirective, builtinTool, type ToolDefinition } from './tools';
 import { analyzeSource, toolsFromAnalyzed, type AnalyzedSource } from './moduleIntrospection';
-import { panelFields, parseVec3, quoteScadString, unquoteScadString, type PanelField } from './paramPanel';
+import { panelFields, paramMin, parseVec3, quoteScadString, unquoteScadString, type PanelField } from './paramPanel';
 import { findOption, fontGroups, isFontAvailable, type FontEntry } from './fontOptions';
 import { SettingsDialog, type AppSettingsState } from './components/SettingsDialog';
 import { drivenAxes, positionAnchors } from './linkedDrag';
@@ -2673,6 +2673,7 @@ export function App() {
                 fonts={field.widget === 'font' ? fontList : undefined}
                 disabled={!!readOnly}
                 valueProps={valueFieldProps}
+                callName={panel.callName}
                 onCommit={(text) => (field.argIndex !== null ? handleArgCommit(field.argIndex, text) : handleAddArg(field.label, text))}
                 onMakeVariable={
                   readOnly || (field.valueText !== null && !/^\s*(-?[\d.]+(e[-+]?\d+)?|true|false|\[[-\d.,\s]+\])\s*$/i.test(field.valueText)) || (field.valueText === null && !field.param?.defaultText)
@@ -3150,6 +3151,7 @@ function ParamField({
   fonts = null,
   onMakeVariable,
   valueProps,
+  callName,
 }: {
   field: PanelField;
   onCommit: (valueText: string) => void;
@@ -3159,8 +3161,11 @@ function ParamField({
   // M11: offered for a value that is a literal (or not passed yet).
   onMakeVariable?: () => void;
   valueProps: ValueFieldShared;
+  // The call's name, for the built-in parameters that can't go negative.
+  callName?: string | null;
 }) {
   const unset = field.valueText === null;
+  const min = paramMin(callName, field.label);
   const shown = field.valueText ?? field.param?.defaultText ?? '';
   const label = `Parameter ${field.label}`;
   const title = field.param?.required
@@ -3200,6 +3205,7 @@ function ParamField({
           placeholder={unset ? shown : undefined}
           suffix={field.widget === 'angle' ? '°' : undefined}
           title={title}
+          min={min}
           disabled={disabled}
           {...valueProps}
           onMakeVariable={onMakeVariable}
@@ -3242,6 +3248,7 @@ function ParamField({
             value={current as [string, string, string] | null}
             placeholder={parts as [string, string, string]}
             disabled={disabled}
+            min={min}
             {...valueProps}
             onCommit={(next) => {
               const text = `[${next.join(', ')}]`;

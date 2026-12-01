@@ -120,6 +120,47 @@ test.describe('M19a new look', () => {
     expect(await scad.source()).toBe('cylinder(h = 20, r = 16);\n');
     await r.press('Escape');
     await expect(r).toHaveValue('16');
+    // Esc also clears the error (it used to come back as the field lost focus).
+    await expect(scad.page.locator('.ui-field[data-invalid]')).toHaveCount(0);
+    await expect(scad.page.getByText(/No variable named|not an expression/i)).toHaveCount(0);
+  });
+
+  // Drag a ValueField's label by dx whole pixels.
+  async function scrubLabel(scad: ScadApp, field: ReturnType<ScadApp['page']['getByLabel']>, dx: number) {
+    const label = field.locator('xpath=ancestor::span[contains(concat(" ", @class, " "), " ui-value ")][1]').locator('.ui-value__label');
+    const box = (await label.boundingBox())!;
+    const x0 = Math.round(box.x + Math.min(box.width - 2, 40));
+    const y = Math.round(box.y + box.height / 2);
+    await scad.page.mouse.move(x0, y);
+    await scad.page.mouse.down();
+    const dir = Math.sign(dx);
+    for (let d = 4; d <= Math.abs(dx); d += 4) await scad.page.mouse.move(x0 + dir * d, y);
+    await scad.page.mouse.move(x0 + dx + dir * 2, y);
+    await scad.page.mouse.up();
+  }
+
+  test('scrubbing stops at 0 for a size, but not for a position', async ({ scad }) => {
+    await scad.load('translate([0, 0, 0]) cylinder(h = 2, r = 5);\n');
+    await scad.clickEditorLine(1);
+    const h = scad.page.getByLabel('Parameter h', { exact: true });
+    await scad.rendersAfter(() => scrubLabel(scad, h, -40));
+    await expect.poll(() => scad.source()).toBe('translate([0, 0, 0]) cylinder(h = 0, r = 5);\n');
+    // Arrow keys stop there too.
+    await h.focus();
+    await scad.page.keyboard.press('ArrowDown');
+    await scad.page.keyboard.press('Enter');
+    expect(await scad.source()).toBe('translate([0, 0, 0]) cylinder(h = 0, r = 5);\n');
+  });
+
+  test('a variable scrubs by dragging its name in the Variables panel; a click renames it', async ({ scad }) => {
+    await scad.load('wall = 2;\ncube([10, 10, wall]);\n');
+    const vars = scad.page.getByRole('complementary', { name: 'Variables' });
+    const field = vars.getByLabel('Variable wall', { exact: true });
+    await scad.rendersAfter(() => scrubLabel(scad, field, 20));
+    await expect.poll(() => scad.source()).toBe('wall = 7;\ncube([10, 10, wall]);\n');
+    await vars.getByRole('button', { name: 'wall', exact: true }).click();
+    await expect(vars.getByLabel('New name for wall')).toBeVisible();
+    await vars.getByLabel('New name for wall').press('Escape');
   });
 
   test('the control gallery shows every control in all three themes', async ({ scad }) => {

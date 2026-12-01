@@ -75,6 +75,11 @@ export interface ValueFieldProps {
   live?: boolean;
   // Start in the invalid state with this message (the control gallery).
   initialError?: string;
+  // A click on the label (no drag) does this instead of focusing the field
+  // (the Variables panel renames). The label then acts as a button with
+  // this accessible name and tooltip.
+  onLabelClick?: () => void;
+  labelTitle?: string;
 }
 
 // Names whose "steps change it everywhere" note was already shown.
@@ -241,7 +246,10 @@ export function ValueField(props: ValueFieldProps) {
       e.stopPropagation();
       if (stepTimer.current) clearTimeout(stepTimer.current);
       pendingVariableDelta.current = null;
+      // Update the ref too: the blur below commits draftRef, which would
+      // otherwise still hold the refused text and show its error again.
       setDraft(committedRef.current ?? '');
+      draftRef.current = committedRef.current ?? '';
       setError(null);
       inputRef.current?.blur();
     }
@@ -286,7 +294,8 @@ export function ValueField(props: ValueFieldProps) {
     scrub.current = null;
     e.currentTarget.releasePointerCapture(e.pointerId);
     if (!s.moved) {
-      inputRef.current?.focus();
+      if (props.onLabelClick) props.onLabelClick();
+      else inputRef.current?.focus();
       return;
     }
     if (scrubTimer.current) clearTimeout(scrubTimer.current);
@@ -322,7 +331,21 @@ export function ValueField(props: ValueFieldProps) {
           onPointerMove={onLabelPointerMove}
           onPointerUp={onLabelPointerUp}
           onPointerCancel={onLabelPointerUp}
-          title={scrubbable ? 'Drag left or right to change the value' : undefined}
+          title={[props.labelTitle, scrubbable ? 'Drag left or right to change the value' : null].filter(Boolean).join('. ') || undefined}
+          onClick={!scrubbable && editable && props.onLabelClick ? props.onLabelClick : undefined}
+          role={props.onLabelClick ? 'button' : undefined}
+          tabIndex={props.onLabelClick && editable ? 0 : undefined}
+          aria-disabled={props.onLabelClick && !editable ? true : undefined}
+          onKeyDown={
+            props.onLabelClick
+              ? (e) => {
+                  if (editable && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    props.onLabelClick!();
+                  }
+                }
+              : undefined
+          }
         >
           {props.label}
         </span>
@@ -487,6 +510,8 @@ export interface Vec3FieldProps {
   onScrubStart?: () => void;
   onScrubEnd?: () => void;
   onStepVariable?: (name: string, delta: number) => void;
+  // Lowest value stepping goes to, on every axis (a size can't be negative).
+  min?: number;
 }
 
 export function Vec3Field(props: Vec3FieldProps) {
@@ -509,6 +534,7 @@ export function Vec3Field(props: Vec3FieldProps) {
           onScrubStart={props.onScrubStart}
           onScrubEnd={props.onScrubEnd}
           onStepVariable={props.onStepVariable}
+          min={props.min}
           onCommit={(text) => {
             const base = props.value ?? props.placeholder ?? ['0', '0', '0'];
             const next = [...base] as [string, string, string];

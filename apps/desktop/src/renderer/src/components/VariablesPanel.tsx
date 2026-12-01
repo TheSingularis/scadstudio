@@ -96,12 +96,16 @@ function ValueControl({
   onCommit,
   valueProps,
   fileScope,
+  onRename,
 }: {
   v: VariableInfo;
   disabled: boolean;
   onCommit: (text: string) => void;
   valueProps?: VariableValueProps;
   fileScope: boolean;
+  // Set for the plain value field: its label is the variable's name, which
+  // scrubs the value when dragged and renames when clicked.
+  onRename?: () => void;
 }) {
   const label = `Variable ${v.name}`;
   const a = v.annotation;
@@ -133,6 +137,10 @@ function ValueControl({
   return (
     <ValueField
       aria-label={label}
+      label={onRename ? v.name : undefined}
+      onLabelClick={onRename}
+      labelTitle={disabled ? undefined : `Click to rename ${v.name} (and every use of it)`}
+      className={onRename ? 'var-row__field' : undefined}
       value={v.valueText}
       readOnly={disabled}
       onCommit={onCommit}
@@ -187,6 +195,9 @@ function VariableRow({ v, props, opts }: { v: VariableInfo; props: VariablesPane
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const usedIn = [...new Set(v.uses.map((u) => u.line + 1))];
+  // A checkbox or Customizer dropdown keeps a separate name button; every
+  // other value is a ValueField whose label is the name.
+  const namedField = !(v.literal && (v.shape === 'bool' || v.annotation?.kind === 'choice'));
   const goToAssignment = () => (opts.file ? props.onOpenFile(opts.file) : props.onReveal(v.statementStart, v.statementEnd));
   const lineLabel = opts.file ? `${baseName(opts.file)}:${v.line + 1}` : `Line ${v.line + 1}`;
   const askDelete = () => (v.uses.length > 0 ? setConfirmDelete(true) : props.onDelete(v, false, opts.scope));
@@ -207,14 +218,27 @@ function VariableRow({ v, props, opts }: { v: VariableInfo; props: VariablesPane
             }}
             onKeyDown={commitOnEnter}
           />
+        ) : namedField ? (
+          // M19a (Jordan, 2026-12-01): drag the name to scrub the value; a
+          // click still renames.
+          <ValueControl
+            v={v}
+            disabled={readOnly}
+            onCommit={(t) => props.onSetValue(v, t, opts.scope)}
+            valueProps={props.valueProps}
+            fileScope={opts.scope.kind === 'file'}
+            onRename={() => setRenaming(true)}
+          />
         ) : (
           <button className="var-row__name variable-name" title={readOnly ? v.name : `Rename ${v.name} (and every use of it)`} disabled={readOnly} onClick={() => setRenaming(true)}>
             {v.name}
           </button>
         )}
-        <span className="var-row__value">
-          <ValueControl v={v} disabled={readOnly} onCommit={(t) => props.onSetValue(v, t, opts.scope)} valueProps={props.valueProps} fileScope={opts.scope.kind === 'file'} />
-        </span>
+        {!namedField && (
+          <span className="var-row__value">
+            <ValueControl v={v} disabled={readOnly} onCommit={(t) => props.onSetValue(v, t, opts.scope)} valueProps={props.valueProps} fileScope={opts.scope.kind === 'file'} />
+          </span>
+        )}
         <button
           className="var-row__uses"
           aria-expanded={expanded}
