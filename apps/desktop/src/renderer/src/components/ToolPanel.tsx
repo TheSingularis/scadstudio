@@ -1,6 +1,10 @@
 import { SELECTED_MESH_COLOR, OPERAND_MESH_COLOR } from './Viewport';
 import type { Edge } from '../extents';
 import { FloatingWindow, WindowRow } from './FloatingWindow';
+import { Button } from './ui/Button';
+import { ToggleGroup } from './ui/ToggleGroup';
+import { ValueField } from './ui/ValueField';
+import { Badge, Callout } from './ui/misc';
 import {
   BOOLEAN_LABELS,
   booleanParts,
@@ -61,56 +65,41 @@ function SlotButton({
   return (
     <button
       data-testid={`slot-${label.toLowerCase().replace(/\s+/g, '-')}`}
+      className="ui-slot"
       onClick={onPick}
       aria-pressed={active}
       title={active ? 'Click a part in the viewport' : `Click, then click a part to set "${label}"`}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6,
-        width: '100%',
-        textAlign: 'left',
-        border: active ? `2px solid ${color}` : '1px solid #556',
-        background: active ? '#2b3b49' : '#25303a',
-        color: '#eee',
-        padding: active ? '3px 7px' : '4px 8px',
-        borderRadius: 4,
-      }}
+      // The part's highlight color in the viewport (a model color, not a theme one).
+      style={{ ['--slot-color' as string]: color }}
     >
-      <span style={{ width: 10, height: 10, borderRadius: '50%', background: color, display: 'inline-block', flex: 'none' }} />
-      <span style={{ opacity: 0.75, flex: 'none' }}>{label}:</span>
-      <span style={{ fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{active ? hint : (part ?? 'none')}</span>
+      <span className="ui-slot__dot" />
+      <span className="ui-slot__label">{label}</span>
+      <span className={part || active ? 'ui-slot__part' : 'ui-slot__part ui-slot__part--empty'}>{active ? hint : (part ?? 'none')}</span>
     </button>
   );
 }
 
+// The old Choice, now the shared segmented control.
 function Choice<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
-  return (
-    <span style={{ display: 'inline-flex', gap: 0 }} role="group" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={String(o.value)}
-          aria-pressed={o.value === value}
-          onClick={() => onChange(o.value)}
-          style={{ fontWeight: o.value === value ? 'bold' : 'normal', background: o.value === value ? '#3a5068' : undefined }}
-        >
-          {o.label}
-        </button>
-      ))}
-    </span>
-  );
+  return <ToggleGroup label={label} size="sm" value={value} options={options} onChange={onChange} />;
 }
 
 const experimentalBadge = (
-  <span
+  <Badge
+    tone="experimental"
     role="note"
-    data-testid="tool-experimental"
+    testId="tool-experimental"
     title="Distance and Align will be redone with a real constraint solver (picking faces, with dimension lines). What they write stays plain OpenSCAD and keeps working."
-    style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5, color: '#e8a05a', border: '1px solid #e8a05a', borderRadius: 3, padding: '0 4px', flex: 'none' }}
   >
-    experimental
-  </span>
+    Experimental
+  </Badge>
 );
+
+// A tool window's number: edited live (the preview below follows each
+// keystroke), stepped with the arrows, scrubbed by its row label.
+function ToolNumber({ label, value, onChange, placeholder, suffix, title, min }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; suffix?: string; title?: string; min?: number }) {
+  return <ValueField aria-label={label} value={value} live onCommit={onChange} placeholder={placeholder} suffix={suffix} title={title} width={96} min={min} />;
+}
 
 function RelateFields({ tool, labelOf, onChange }: { tool: RelateToolState; labelOf: ToolPanelProps['labelOf']; onChange: (t: ToolState) => void }) {
   return (
@@ -138,15 +127,12 @@ function RelateFields({ tool, labelOf, onChange }: { tool: RelateToolState; labe
         />
       </WindowRow>
       <WindowRow label={tool.kind === 'distance' ? 'Distance' : 'Offset'}>
-        <input aria-label="Offset" type="text" size={8} value={tool.offset} onChange={(e) => onChange({ ...tool, offset: e.target.value })} />
+        <ToolNumber label="Offset" value={tool.offset} onChange={(offset) => onChange({ ...tool, offset })} />
       </WindowRow>
       <WindowRow label="as variable" title="Write the offset as a named variable (leave empty to write the number inline)">
-        <input aria-label="Offset variable name" type="text" size={10} placeholder="(inline)" value={tool.offsetName} onChange={(e) => onChange({ ...tool, offsetName: e.target.value })} />
+        <input aria-label="Offset variable name" type="text" className="ui-text-sm" placeholder="(inline)" value={tool.offsetName} onChange={(e) => onChange({ ...tool, offsetName: e.target.value })} />
       </WindowRow>
-      <label
-        title="Name the reference's position and the sizes the expression reads as variables, so the moved part follows when they change"
-        style={{ display: 'flex', alignItems: 'center', gap: 4 }}
-      >
+      <label className="ui-check" title="Name the reference's position and the sizes the expression reads as variables, so the moved part follows when they change">
         <input type="checkbox" checked={tool.follow} onChange={(e) => onChange({ ...tool, follow: e.target.checked })} />
         Follow changes
       </label>
@@ -173,7 +159,7 @@ function PatternFields({ tool, labelOf, onChange, gapAvailable }: { tool: Patter
         <Choice label="Axis" value={tool.axis} options={AXES.map((a, i) => ({ value: i as 0 | 1 | 2, label: a }))} onChange={(axis) => onChange({ ...tool, axis })} />
       </WindowRow>
       <WindowRow label="Count">
-        <input aria-label="Count" type="text" size={5} value={tool.count} onChange={(e) => onChange({ ...tool, count: e.target.value })} />
+        <ToolNumber label="Count" min={1} value={tool.count} onChange={(count) => onChange({ ...tool, count })} />
       </WindowRow>
       {tool.mode === 'linear' ? (
         <WindowRow label="Spacing">
@@ -183,24 +169,22 @@ function PatternFields({ tool, labelOf, onChange, gapAvailable }: { tool: Patter
             options={[{ value: 'pitch', label: 'Pitch' }, ...(gapAvailable ? [{ value: 'gap' as const, label: 'Gap' }] : [])]}
             onChange={(spacingMode) => onChange({ ...tool, spacingMode })}
           />
-          <input
-            aria-label="Spacing"
-            type="text"
-            size={6}
+          <ToolNumber
+            label="Spacing"
             title={tool.spacingMode === 'pitch' ? 'Center-to-center distance between copies' : 'Clear space between copies'}
             value={tool.spacing}
-            onChange={(e) => onChange({ ...tool, spacing: e.target.value })}
+            onChange={(spacing) => onChange({ ...tool, spacing })}
           />
         </WindowRow>
       ) : (
         <>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <label className="ui-check">
             <input type="checkbox" checked={tool.fullCircle} onChange={(e) => onChange({ ...tool, fullCircle: e.target.checked })} />
             Full circle
           </label>
           {!tool.fullCircle && (
-            <WindowRow label="Step°">
-              <input aria-label="Step angle" type="text" size={6} value={tool.step} onChange={(e) => onChange({ ...tool, step: e.target.value })} />
+            <WindowRow label="Step">
+              <ToolNumber label="Step angle" suffix="°" value={tool.step} onChange={(step) => onChange({ ...tool, step })} />
             </WindowRow>
           )}
         </>
@@ -266,19 +250,19 @@ function ExtrudeFields({ tool, labelOf, onChange }: { tool: ExtrudeToolState; la
       {tool.op === 'linear_extrude' ? (
         <>
           <WindowRow label="Height">
-            <input aria-label="Extrude height" type="text" size={8} value={tool.height} onChange={(e) => onChange({ ...tool, height: e.target.value })} />
+            <ToolNumber label="Extrude height" min={0} value={tool.height} onChange={(height) => onChange({ ...tool, height })} />
           </WindowRow>
-          <WindowRow label="Twist°" title="Degrees the profile turns over the height (empty or 0 for none)">
-            <input aria-label="Extrude twist" type="text" size={8} placeholder="0" value={tool.twist} onChange={(e) => onChange({ ...tool, twist: e.target.value })} />
+          <WindowRow label="Twist" title="Degrees the profile turns over the height (empty or 0 for none)">
+            <ToolNumber label="Extrude twist" suffix="°" placeholder="0" value={tool.twist} onChange={(twist) => onChange({ ...tool, twist })} />
           </WindowRow>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Extrude half the height down and half up">
+          <label className="ui-check" title="Extrude half the height down and half up">
             <input type="checkbox" checked={tool.center} onChange={(e) => onChange({ ...tool, center: e.target.checked })} />
             Centered on the plane
           </label>
         </>
       ) : (
-        <WindowRow label="Angle°" title="How far the profile turns around Z (360 for a full turn)">
-          <input aria-label="Extrude angle" type="text" size={8} value={tool.angle} onChange={(e) => onChange({ ...tool, angle: e.target.value })} />
+        <WindowRow label="Angle" title="How far the profile turns around Z (360 for a full turn)">
+          <ToolNumber label="Extrude angle" suffix="°" value={tool.angle} onChange={(angle) => onChange({ ...tool, angle })} />
         </WindowRow>
       )}
     </>
@@ -298,10 +282,10 @@ export function ToolPanel(props: ToolPanelProps) {
       onClose={props.onCancel}
       footer={
         <>
-          <button onClick={props.onApply} disabled={!props.preview?.ok} style={{ fontWeight: 'bold' }}>
+          <Button variant="primary" onClick={props.onApply} disabled={!props.preview?.ok}>
             {props.applyLabel ?? 'Apply'}
-          </button>
-          <button onClick={props.onCancel}>Cancel</button>
+          </Button>
+          <Button onClick={props.onCancel}>Cancel</Button>
         </>
       }
     >
@@ -315,20 +299,22 @@ export function ToolPanel(props: ToolPanelProps) {
         <RelateFields tool={tool} labelOf={labelOf} onChange={onChange} />
       )}
       {props.preview && (
-        <div data-testid="tool-preview" style={{ fontFamily: 'monospace', fontSize: 11, opacity: 0.9, borderTop: '1px solid #34495c', paddingTop: 6, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+        <div data-testid="tool-preview" className="ui-tool-preview">
           {props.preview.ok ? (
             <>
-              {props.preview.lines.map((l, i) => (
-                <div key={`${i}:${l}`}>{l}</div>
-              ))}
+              <div className="ui-code-preview">
+                {props.preview.lines.map((l, i) => (
+                  <div key={`${i}:${l}`}>{l}</div>
+                ))}
+              </div>
               {props.preview.notes.map((n) => (
-                <div key={n} role="note" style={{ color: '#e8a05a', fontFamily: 'sans-serif', marginTop: 2 }}>
+                <Callout key={n} tone="warning" role="note">
                   {n}
-                </div>
+                </Callout>
               ))}
             </>
           ) : (
-            <span style={{ fontFamily: 'sans-serif', opacity: 0.8 }}>{props.preview.reason}</span>
+            <span className="ui-muted">{props.preview.reason}</span>
           )}
         </div>
       )}

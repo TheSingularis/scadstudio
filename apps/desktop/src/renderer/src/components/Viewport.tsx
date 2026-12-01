@@ -79,6 +79,7 @@ import {
 } from '../sketchSnap';
 import type { SketchHandle, SketchState } from '../sketchEditing';
 import { toolPreview, type SketchTool } from '../sketchShapes';
+import { readToken, viewportColors } from '../theme';
 import {
   worldUnitsPerPixel,
   SKETCH_HANDLE_RADIUS_PX,
@@ -359,6 +360,9 @@ interface ViewportProps {
   // M10b: how meshes draw; the menu lives in the top bar (it used to sit
   // over the viewport, where it caught clicks meant for the model).
   shading?: ShadingMode;
+  // M19a: the app theme; the grids and nav cube re-read their colors when it
+  // changes (they're drawn into WebGL, so CSS can't restyle them).
+  theme?: string;
   stale?: boolean;
 }
 
@@ -1040,19 +1044,9 @@ function ViewController({ apiRef }: { apiRef: RefObject<ViewApi | null> }) {
   return null;
 }
 
+// M19a: the step arrows around the nav cube use the theme (.vp-step).
 const overlayButtonStyle = {
   position: 'absolute',
-  width: 22,
-  height: 22,
-  padding: 0,
-  border: '1px solid #aaa',
-  borderRadius: 4,
-  background: 'rgba(255, 255, 255, 0.85)',
-  color: '#333',
-  fontSize: 12,
-  lineHeight: '20px',
-  textAlign: 'center',
-  cursor: 'pointer',
 } as const;
 
 // M7.5 snap-while-drawing: how close (in screen pixels) the cursor has to
@@ -1191,6 +1185,13 @@ function SketchDrawingPlane({
 // The snap grid, rubber band from the last placed point, alignment guides
 // and the labelled marker for whatever the cursor is currently snapping to.
 // Preview-only: none of it ever reaches the committed source.
+// M19a: the sketch grid is drawn a step stronger than the floor grid, from
+// the theme (re-read when the theme changes).
+interface SketchGridColors {
+  major: string;
+  minor: string;
+}
+
 function SketchSnapOverlay({
   activeSketchPlane,
   snapSettings,
@@ -1200,9 +1201,11 @@ function SketchSnapOverlay({
   tool,
   anchors,
   curveSegments,
+  gridColors,
 }: {
   activeSketchPlane: ActiveSketchPlane;
   snapSettings: SnapSettings;
+  gridColors: SketchGridColors;
   hover: SnapResult | null;
   lastPoint: Vec2 | null;
   // The straight rubber band only makes sense while the Line tool (or the
@@ -1229,8 +1232,8 @@ function SketchSnapOverlay({
         <gridHelper
           // Keyed on spacing: GridHelper bakes its lines in at construction,
           // so a new spacing needs a new instance, not a prop update.
-          key={snapSettings.gridSize}
-          args={[SKETCH_GRID_EXTENT, Math.round(SKETCH_GRID_EXTENT / snapSettings.gridSize), '#8a8a8a', '#d4d4d4']}
+          key={`${snapSettings.gridSize}-${gridColors.major}-${gridColors.minor}`}
+          args={[SKETCH_GRID_EXTENT, Math.round(SKETCH_GRID_EXTENT / snapSettings.gridSize), gridColors.major, gridColors.minor]}
           position={gridPosition}
           quaternion={[gridQuaternion.x, gridQuaternion.y, gridQuaternion.z, gridQuaternion.w]}
         />
@@ -1281,7 +1284,7 @@ function SketchSnapOverlay({
                 fontSize: 11,
                 padding: '2px 6px',
                 borderRadius: 3,
-                color: '#fff',
+                color: 'white',
                 background: SNAP_MARKER_COLORS[hover.kind],
               }}
             >
@@ -1528,7 +1531,15 @@ export function Viewport({
   cuttersFirst = false,
   stale = false,
   shading = 'shaded',
+  theme = 'graphite',
 }: ViewportProps) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const gridColors = useMemo(() => viewportColors(), [theme]);
+  const sketchGridColors = useMemo<SketchGridColors>(
+    () => ({ major: readToken('--border-control') || gridColors.gridMajor, minor: gridColors.gridMajor }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [theme, gridColors],
+  );
   // M10a: the part under the pointer, for the hover tint.
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   // A new set of meshes may not have the hovered one any more (and an index
@@ -1795,6 +1806,7 @@ export function Viewport({
             tool={sketchTool}
             anchors={toolAnchors}
             curveSegments={curveSegments}
+            gridColors={sketchGridColors}
           />
         )}
         {activeSketchPlane && (
@@ -1889,10 +1901,10 @@ export function Viewport({
         <OrbitControls ref={orbitControlsRef} makeDefault />
         {/* gridHelper is built in three.js's XZ plane; rotated onto OpenSCAD's
             XY ground plane to match the Z-up camera. */}
-        <gridHelper args={[200, 20]} rotation={[Math.PI / 2, 0, 0]} />
+        <gridHelper key={`grid-${theme}`} args={[200, 20, gridColors.gridMajor, gridColors.grid]} rotation={[Math.PI / 2, 0, 0]} />
         {/* Clicks are ignored while sketching, same as orbit rotation (see the
             rotate-lock effect above): the plane view must stay straight-on. */}
-        <NavCube onPick={(view) => viewApiRef.current?.orient(view)} disabled={activeSketchPlane !== null} />
+        <NavCube onPick={(view) => viewApiRef.current?.orient(view)} disabled={activeSketchPlane !== null} theme={theme} />
       </Canvas>
       {activeSketchPlane === null &&
         VIEW_STEPS.map(({ step, glyph, title, dx, dy }) => (
@@ -1901,6 +1913,7 @@ export function Viewport({
             title={title}
             aria-label={title}
             onClick={() => viewApiRef.current?.step(step)}
+            className="vp-step"
             style={{ ...overlayButtonStyle, right: NAV_CUBE_MARGIN_PX - dx, top: NAV_CUBE_MARGIN_PX + dy, transform: 'translate(50%, -50%)' }}
           >
             {glyph}

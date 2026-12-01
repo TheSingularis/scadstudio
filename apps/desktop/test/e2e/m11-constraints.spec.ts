@@ -25,7 +25,7 @@ test.describe('M11 directional constraints', () => {
     await expect(panel).toBeVisible();
     // Distance and Align are marked experimental until the solver redoes them.
     await expect(scad.page.getByTestId('constrain-experimental')).toBeVisible();
-    await expect(panel.getByTestId('tool-experimental')).toHaveText('experimental');
+    await expect(panel.getByTestId('tool-experimental')).toHaveText(/^experimental$/i);
     // Nothing selected: the Move slot is waiting for a click.
     await expect(panel.getByTestId('slot-move')).toHaveAttribute('aria-pressed', 'true');
     await scad.clickEditorLine(3); // the sphere
@@ -172,7 +172,9 @@ test.describe('M11 directional constraints', () => {
     // Deleting a used variable asks, then inlines its value.
     const vars = scad.page.getByRole('complementary', { name: 'Variables' });
     const row = vars.getByTestId('variable-cylinder_h');
-    await row.getByRole('button', { name: 'Delete' }).click();
+    // M19a: Delete is in the row's ⋯ menu.
+    await row.getByRole('button', { name: 'More for cylinder_h' }).click();
+    await scad.page.getByRole('menuitem', { name: 'Delete' }).click();
     await expect(row.getByRole('alert')).toContainText('used in 2 places');
     await shot(scad, '7-delete-asks');
     await scad.rendersAfter(() => row.getByRole('button', { name: 'Inline its value and delete' }).click());
@@ -183,11 +185,11 @@ test.describe('M11 directional constraints', () => {
     await scad.load('// Wall thickness\nwall = 2; // [1:0.5:5]\nshape = "round"; // [round, square]\n/* [Hidden] */\nfn = 32;\n\ncube([10, 10, wall]);\n');
     const vars = scad.page.getByRole('complementary', { name: 'Variables' });
     await expect(vars.getByLabel('Variable wall slider')).toHaveAttribute('max', '5');
-    await expect(vars.getByLabel('Variable shape')).toHaveValue('round');
+    await expect(vars.getByLabel('Variable shape')).toHaveAttribute('data-value', 'round');
     await expect(vars).toContainText('Wall thickness');
     await expect(vars.getByRole('region', { name: 'Hidden variables' })).toContainText('fn');
     await shot(scad, '8-customizer');
-    await vars.getByRole('button', { name: 'wall' }).click();
+    await vars.getByRole('button', { name: 'wall', exact: true }).click();
     await scad.rendersAfter(async () => {
       await vars.getByLabel('New name for wall').fill('wall_t');
       await vars.getByLabel('New name for wall').press('Enter');
@@ -205,8 +207,10 @@ test.describe('M11 directional constraints', () => {
     const vars = scad.page.getByRole('complementary', { name: 'Variables' });
     // The included file's variables, read-only, with the override called out.
     const included = vars.getByRole('region', { name: 'Variables from sizes.scad' });
+    // M19a: the usage count expands to the lines.
+    await included.getByRole('button', { name: 'wall: used on 2 lines' }).click();
     await expect(included.getByTestId('variable-wall')).toContainText('used on lines');
-    await expect(included.getByLabel('Variable wall', { exact: true })).toBeDisabled();
+    await expect(included.getByLabel('Variable wall', { exact: true })).not.toBeEditable();
     await expect(included.getByTestId('variable-side')).toContainText('Assigned again in this file (line 3)');
     await expect(vars.getByRole('region', { name: 'Variables inside box()' })).toHaveCount(0);
 
@@ -214,6 +218,7 @@ test.describe('M11 directional constraints', () => {
     await scad.clickEditorLine(7);
     const inside = vars.getByRole('region', { name: 'Variables inside box()' });
     await expect(inside.getByTestId('parameter-h')).toContainText('5');
+    await inside.getByRole('button', { name: 'inner: used on 1 line' }).click();
     await expect(inside.getByTestId('variable-inner')).toContainText('used on line 8');
     await scad.resetView();
     await shot(scad, '9-scopes');
@@ -223,7 +228,7 @@ test.describe('M11 directional constraints', () => {
     });
     expect(await scad.source()).toContain('    lid = 2;\n');
     // Renaming a local touches only the module.
-    await inside.getByRole('button', { name: 'inner' }).click();
+    await inside.getByRole('button', { name: 'inner', exact: true }).click();
     await scad.rendersAfter(async () => {
       await inside.getByLabel('New name for inner').fill('hollow');
       await inside.getByLabel('New name for inner').press('Enter');

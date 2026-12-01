@@ -23,9 +23,8 @@ function param(scad: ScadApp, name: string) {
 
 async function panelLabels(scad: ScadApp): Promise<string[]> {
   return scad.page.evaluate(() =>
-    [...document.querySelectorAll('span')]
-      .filter((s) => (s as HTMLElement).style.opacity === '0.6' && /^[#$\w]+:$/.test(s.textContent ?? ''))
-      .map((s) => s.textContent!.slice(0, -1)),
+    // M19a: each parameter row's label carries its name.
+    [...document.querySelectorAll('[data-param-label]')].map((s) => s.getAttribute('data-param-label')!),
   );
 }
 

@@ -68,7 +68,7 @@ import {
 import { remapIndices, type NodeFingerprint } from './nodeIdentity';
 import { BUILTIN_SIGNATURES, BUILTIN_TOOL_DEFINITIONS, LIST_UNSET_BUILTINS, addUseDirective, builtinTool, type ToolDefinition } from './tools';
 import { analyzeSource, toolsFromAnalyzed, type AnalyzedSource } from './moduleIntrospection';
-import { panelFields, parseVec3, quoteScadString, unquoteScadString, type PanelField } from './paramPanel';
+import { panelFields, paramMin, parseVec3, quoteScadString, unquoteScadString, type PanelField } from './paramPanel';
 import { findOption, fontGroups, isFontAvailable, type FontEntry } from './fontOptions';
 import { SettingsDialog, type AppSettingsState } from './components/SettingsDialog';
 import { drivenAxes, positionAnchors } from './linkedDrag';
@@ -98,6 +98,15 @@ import { geometryBox, partExtents, translateComponents } from './extents';
 import { add, constant, format as formatLin, fromTerm, sub, term, value as linValue } from './linExpr';
 import { gizmoAxes } from './gizmoLocks';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { documentScope, formatValue, tryEvaluate } from './scadExpr';
+import { useAppliedTheme } from './theme';
+import { stepNumberText } from './valueField';
+import { Button } from './components/ui/Button';
+import { ToggleGroup } from './components/ui/ToggleGroup';
+import { ValueField, Vec3Field } from './components/ui/ValueField';
+import { Select, SearchSelect } from './components/ui/Select';
+import { ColorField, namedHex } from './components/ui/ColorField';
+import { Badge, Callout } from './components/ui/misc';
 
 type ModuleSourceFile = Awaited<ReturnType<Window['scadstudio']['scanModules']>>[number];
 import { createCoalescingRunner } from './coalescingRunner';
@@ -1529,6 +1538,22 @@ export function App() {
     [primarySelectedIndex, nodeMeshes, handleTransformCommit],
   );
 
+  // M19a: a named color from the color field, written as color("name")
+  // (with the alpha it had, if any).
+  const handleNamedColor = useCallback(
+    (name: string) => {
+      if (primarySelectedIndex === null) return;
+      const current = nodeMeshes.find((m) => m.index === primarySelectedIndex)?.transform;
+      const hex = namedHex(name);
+      if (!current || !hex) return;
+      const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+      const alpha = current.color?.length === 4 ? current.color[3] : null;
+      const color: ColorVector = alpha !== null ? [...rgb, alpha] : rgb;
+      handleTransformCommit(primarySelectedIndex, { ...current, color, colorText: alpha !== null ? `"${name}", ${formatNumber(alpha)}` : `"${name}"` });
+    },
+    [primarySelectedIndex, nodeMeshes, handleTransformCommit],
+  );
+
   const handleClearColor = useCallback(() => {
     if (primarySelectedIndex === null) return;
     const current = nodeMeshes.find((m) => m.index === primarySelectedIndex)?.transform;
@@ -1656,7 +1681,9 @@ export function App() {
   }, [selectedArgs, customTools]);
 
   // M15: persisted app settings (Settings > Fonts: the code editor's font).
-  const [settings, setSettings] = useState<AppSettingsState>({ editorFontFamily: '', editorFontSize: 13, previewMode: 'auto', previewSegments: 24 });
+  const [settings, setSettings] = useState<AppSettingsState>({ editorFontFamily: '', editorFontSize: 13, previewMode: 'auto', previewSegments: 24, theme: 'graphite' });
+  // M19a: the theme in effect (Match system resolved), on <html data-theme>.
+  const appliedTheme = useAppliedTheme(settings.theme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
     void window.scadstudio
@@ -2392,6 +2419,87 @@ export function App() {
   // Make variable's prompt belongs to one selected part.
   useEffect(() => setMakeVar(null), [primarySelectedIndex]);
 
+  // M19a: the selected part's line, for the Properties window's title.
+  const selectedNodeLine = useMemo(() => {
+    if (primarySelectedIndex === null || readOnly) return null;
+    const node = sceneNodes.find((n) => n.index === primarySelectedIndex);
+    if (!node) return null;
+    let line = 0;
+    for (let i = 0; i < node.startIndex && i < source.length; i++) if (source.charCodeAt(i) === 10) line++;
+    return line;
+  }, [primarySelectedIndex, readOnly, sceneNodes, source]);
+
+  // ---- M19a value fields -------------------------------------------------
+  // The names a value field offers while typing, every name its scope can
+  // see (to refuse unknown ones; only known at the top level, where nothing
+  // binds names of its own), and what a variable or an expression comes to.
+  const variableNames = useMemo(() => {
+    const names = new Set<string>(variables.map((v) => v.name));
+    for (const inc of includedSections) for (const v of inc.variables) names.add(v.name);
+    if (variablesModule) {
+      for (const p of variablesModule.parameters) names.add(p.name);
+      for (const v of variablesModule.variables) names.add(v.name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [variables, includedSections, variablesModule]);
+  const knownNames = useMemo(() => {
+    if (focusDepth > 0 || readOnly) return null;
+    const names = new Set<string>(variables.map((v) => v.name));
+    for (const inc of includedSections) for (const v of inc.variables) names.add(v.name);
+    return names;
+  }, [focusDepth, readOnly, variables, includedSections]);
+  const resolveValue = useCallback((text: string): string | null => {
+    const doc = treeRef.current;
+    if (!doc) return null;
+    const parsed = parseScadSync(`__m19_value = ${text};`);
+    if (!parsed) return null;
+    try {
+      const stmt = parsed.rootNode.namedChildren[0];
+      const assignment = stmt?.type === 'statement' ? stmt.namedChild(0) : stmt;
+      const value = assignment?.childForFieldName('value');
+      if (parsed.rootNode.hasError || !value) return null;
+      const r = tryEvaluate(value, documentScope(doc.rootNode));
+      return r.ok && r.value !== undefined ? formatValue(r.value) : null;
+    } finally {
+      parsed.delete();
+    }
+  }, []);
+  // ↑/↓ on a field bound to a variable step the variable itself.
+  const handleStepVariable = useCallback(
+    (name: string, delta: number) => {
+      const v = variables.filter((x) => x.name === name).pop();
+      if (!v || !v.literal) return;
+      const next = stepNumberText(v.valueText, delta);
+      if (next !== null) handleVariableSet(v, next, { kind: 'file' });
+    },
+    [variables, handleVariableSet],
+  );
+  const handleGoToVariable = useCallback(
+    (name: string) => {
+      const v = variables.filter((x) => x.name === name).pop();
+      if (!v) return;
+      setVariablesOpen(true);
+      handleReveal(v.statementStart, v.statementEnd);
+    },
+    [variables, handleReveal, setVariablesOpen],
+  );
+  // Scrubbing a value by its label is one undo step (Editor's undoGroup).
+  const [undoGroup, setUndoGroup] = useState<number | null>(null);
+  const undoGroupCounter = useRef(0);
+  const handleScrubStart = useCallback(() => setUndoGroup(++undoGroupCounter.current), []);
+  // After the drag's last edit has landed (a render of its own), so it
+  // joins the group.
+  const handleScrubEnd = useCallback(() => setTimeout(() => setUndoGroup(null), 0), []);
+  const valueFieldProps = {
+    names: variableNames,
+    knownNames,
+    resolve: resolveValue,
+    onStepVariable: handleStepVariable,
+    onGoToVariable: handleGoToVariable,
+    onScrubStart: handleScrubStart,
+    onScrubEnd: handleScrubEnd,
+  };
+
   const breadcrumb =
     focusDepth > 0 || selectedCanDrill || showParts || selectedDefinition ? (
       <div
@@ -2402,105 +2510,97 @@ export function App() {
           maxWidth: '70%',
           display: 'flex',
           flexDirection: 'column',
+          alignItems: 'flex-start',
           gap: 4,
-          fontSize: 12,
-          fontFamily: 'sans-serif',
-          color: '#ddd',
           pointerEvents: 'none',
         }}
       >
         {focusDepth > 0 && resolved && (
-          <nav
-            aria-label="Breadcrumb"
-            data-testid="breadcrumb"
-            style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, background: 'rgba(30,30,30,0.85)', padding: '4px 8px', borderRadius: 4, pointerEvents: 'auto' }}
-          >
+          <nav aria-label="Breadcrumb" data-testid="breadcrumb" className="vp-overlay vp-crumbs" style={{ pointerEvents: 'auto' }}>
             {resolved.crumbs.map((crumb, i) => {
               const last = i === resolved.crumbs.length - 1;
               return (
-                <span key={crumb.depth} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  {i > 0 && <span style={{ opacity: 0.5 }}>›</span>}
+                <span key={crumb.depth} className="vp-crumbs">
+                  {i > 0 && <span className="vp-crumbs__sep">›</span>}
                   {last && !sketching ? (
-                    <span aria-current="location" style={{ fontWeight: 'bold' }}>
+                    <span aria-current="location" className="vp-crumbs__here">
                       {crumb.label}
                     </span>
                   ) : (
-                    <button
+                    <Button
+                      variant="link"
                       onClick={() => handleStepOut(crumb.depth)}
                       disabled={sketching}
                       title={sketching ? 'Finish or exit the sketch first' : `Back to ${crumb.label}`}
-                      style={{ background: 'none', border: 'none', color: '#6cb6ff', cursor: 'pointer', padding: 0, fontSize: 12, textDecoration: 'underline' }}
                     >
                       {crumb.label}
-                    </button>
+                    </Button>
                   )}
                 </span>
               );
             })}
             {sketching && (
-              <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <span style={{ opacity: 0.5 }}>›</span>
-                <span aria-current="location" style={{ fontWeight: 'bold' }}>
+              <span className="vp-crumbs">
+                <span className="vp-crumbs__sep">›</span>
+                <span aria-current="location" className="vp-crumbs__here">
                   Sketch
                 </span>
               </span>
             )}
-            <span style={{ opacity: 0.55, marginLeft: 6 }}>Esc: step out</span>
+            <span className="ui-faint" style={{ marginLeft: 6 }}>
+              Esc: step out
+            </span>
           </nav>
         )}
         {readOnly && (
-          <div
-            role="status"
-            style={{ background: 'rgba(60,45,20,0.92)', padding: '4px 8px', borderRadius: 4, display: 'flex', alignItems: 'center', gap: 8, pointerEvents: 'auto' }}
-          >
+          <div role="status" className="vp-overlay vp-overlay--warning" style={{ display: 'flex', alignItems: 'center', gap: 8, pointerEvents: 'auto' }}>
             <span>
               {readOnly.moduleName}() comes from {readOnly.path.split(/[\\/]/).pop()}, a library: view-only here.
             </span>
-            <button onClick={() => void handleOpenLibrary(readOnly.path)}>Open {readOnly.path.split(/[\\/]/).pop()} to edit</button>
+            <Button size="sm" onClick={() => void handleOpenLibrary(readOnly.path)}>
+              Open {readOnly.path.split(/[\\/]/).pop()} to edit
+            </Button>
           </div>
         )}
         {!readOnly && workingSet?.editingModule && (
-          <div role="status" style={{ background: 'rgba(40,30,60,0.9)', padding: '4px 8px', borderRadius: 4 }}>
+          <div role="status" className="vp-overlay vp-overlay--module">
             Editing module {workingSet.editingModule}(): changes apply to every {workingSet.editingModule}() call.
           </div>
         )}
         {!readOnly && focusDepth > 0 && !transformEditable && (
-          <div role="status" style={{ background: 'rgba(30,30,30,0.85)', padding: '4px 8px', borderRadius: 4 }}>
+          <div role="status" className="vp-overlay">
             Placed by a computed transform: move/rotate/scale are off here, parameters still edit.
           </div>
         )}
         {branchNote && (
-          <div role="status" data-testid="branch-note" style={{ background: 'rgba(20,45,60,0.92)', padding: '4px 8px', borderRadius: 4 }}>
+          <div role="status" data-testid="branch-note" className="vp-overlay vp-overlay--info">
             {branchNote}
           </div>
         )}
         {!sketching && (selectedCanDrill || showParts || selectedDefinition) && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignSelf: 'flex-start', pointerEvents: 'auto' }}>
             {selectedCanDrill && (
-              <button
+              <Button
                 onClick={() => primarySelectedIndex !== null && handleDrill(primarySelectedIndex)}
                 title="Edit what's inside: its children become the working set (or double-click the shape)"
               >
                 Open {selectedCanDrill} ▸
-              </button>
+              </Button>
             )}
             {showParts && (
-              <button
-                onClick={() => handleDrill(showParts.path)}
-                title="Open every level that holds just one statement, down to the first level with several parts"
-              >
+              <Button onClick={() => handleDrill(showParts.path)} title="Open every level that holds just one statement, down to the first level with several parts">
                 Show parts of {showParts.label} ▸▸
-              </button>
+              </Button>
             )}
             {selectedDefinition && (
-              <button
+              <Button
                 onClick={() =>
                   setRevealRequest((prev) => ({ start: selectedDefinition.nameStart, end: selectedDefinition.nameEnd, token: (prev?.token ?? 0) + 1 }))
                 }
                 title="Show where this module is defined in the editor"
               >
                 Go to {selectedDefinition.name}() definition
-              </button>
+              </Button>
             )}
           </div>
         )}
@@ -2510,33 +2610,22 @@ export function App() {
   // M7.5 snap-while-drawing controls, shown in both draw and edit-sketch
   // modes (point drags snap too). Hold Alt to bypass for a single click/drag.
   const snapControls = (
-    <span style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 6 }} title="Hold Alt while clicking or dragging to place a point without snapping">
-      Snap:
-      <label style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <input
-          type="checkbox"
-          checked={snapSettings.grid}
-          onChange={(e) => setSnapSettings((s) => ({ ...s, grid: e.target.checked }))}
-        />
+    <span className="app-group" title="Hold Alt while clicking or dragging to place a point without snapping">
+      <span className="app-group__label">Snap</span>
+      <label className="ui-check">
+        <input type="checkbox" checked={snapSettings.grid} onChange={(e) => setSnapSettings((s) => ({ ...s, grid: e.target.checked }))} />
         Grid
       </label>
-      <select
+      <Select<number>
+        aria-label="Grid size"
+        size="sm"
         value={snapSettings.gridSize}
         disabled={!snapSettings.grid}
-        onChange={(e) => setSnapSettings((s) => ({ ...s, gridSize: Number(e.target.value) }))}
-      >
-        {SNAP_GRID_SIZES.map((size) => (
-          <option key={size} value={size}>
-            {size}
-          </option>
-        ))}
-      </select>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <input
-          type="checkbox"
-          checked={snapSettings.geometry}
-          onChange={(e) => setSnapSettings((s) => ({ ...s, geometry: e.target.checked }))}
-        />
+        options={SNAP_GRID_SIZES.map((size) => ({ value: size, label: String(size) }))}
+        onChange={(gridSize) => setSnapSettings((s) => ({ ...s, gridSize }))}
+      />
+      <label className="ui-check" style={{ marginLeft: 4 }}>
+        <input type="checkbox" checked={snapSettings.geometry} onChange={(e) => setSnapSettings((s) => ({ ...s, geometry: e.target.checked }))} />
         Points/edges
       </label>
     </span>
@@ -2561,31 +2650,30 @@ export function App() {
     primarySelectedIndex !== null && !tool && !sketching ? (
       <FloatingWindow
         title={panel?.callName ?? labelOf(primarySelectedIndex) ?? 'Part'}
+        subtitle={selectedNodeLine !== null ? `line ${selectedNodeLine + 1}` : undefined}
         label="Properties"
         storageKey="properties"
         testId="properties-window"
         collapsible
-        width={260}
+        width={292}
         badge={
           selectedIndices.length > 1 ? (
-            <span style={{ opacity: 0.65, flex: 'none' }} title="Several parts are selected; this window edits the last one clicked">
-              +{selectedIndices.length - 1} selected
-            </span>
+            <Badge title="Several parts are selected; this window edits the last one clicked">+{selectedIndices.length - 1} selected</Badge>
           ) : undefined
         }
       >
         {panel && panel.fields.length > 0 && (
           <WindowSection title="Parameters">
             {panel.fields.map((field, i) => (
-              // Keyed on the value text too, not just index: after a commit
-              // lands, the canonical (possibly reformatted) text should
-              // replace whatever the user typed, which an uncontrolled input
-              // only does on remount — see handleArgCommit's comment.
+              // Keyed on the field, not its value: a value field follows the
+              // file's text itself (and keeps a scrub going across commits).
               <ParamField
-                key={`${i}-${field.label}-${field.valueText}`}
+                key={`${i}-${field.label}-${field.argIndex ?? 'unset'}`}
                 field={field}
                 fonts={field.widget === 'font' ? fontList : undefined}
                 disabled={!!readOnly}
+                valueProps={valueFieldProps}
+                callName={panel.callName}
                 onCommit={(text) => (field.argIndex !== null ? handleArgCommit(field.argIndex, text) : handleAddArg(field.label, text))}
                 onMakeVariable={
                   readOnly || (field.valueText !== null && !/^\s*(-?[\d.]+(e[-+]?\d+)?|true|false|\[[-\d.,\s]+\])\s*$/i.test(field.valueText)) || (field.valueText === null && !field.param?.defaultText)
@@ -2598,111 +2686,95 @@ export function App() {
         )}
         {selectedPattern && (
           <div role="group" aria-label="Pattern">
-          <WindowSection title={selectedPattern.kind === 'linear' ? `Linear pattern along ${'XYZ'[selectedPattern.axis]}` : `Circular pattern around ${'XYZ'[selectedPattern.axis]}`}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <WindowRow label="Count">
-                <input
-                  key={`count-${selectedPattern.countText}`}
-                  aria-label="Pattern count"
-                  list={VARIABLE_DATALIST_ID}
-                  defaultValue={selectedPattern.countText}
-                  size={5}
-                  disabled={!!readOnly}
-                  onBlur={(e) => e.target.value.trim() !== selectedPattern.countText && handlePatternCommit('count', e.target.value.trim())}
-                  onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-                />
-              </WindowRow>
+            <WindowSection title={selectedPattern.kind === 'linear' ? `Linear pattern along ${'XYZ'[selectedPattern.axis]}` : `Circular pattern around ${'XYZ'[selectedPattern.axis]}`}>
+              <ValueField
+                label="Count"
+                labelWidth={64}
+                aria-label="Pattern count"
+                value={selectedPattern.countText}
+                disabled={!!readOnly}
+                min={1}
+                width={96}
+                {...valueFieldProps}
+                onCommit={(text) => text !== selectedPattern.countText && handlePatternCommit('count', text)}
+              />
               {selectedPattern.spacingText !== null ? (
-                <WindowRow label={selectedPattern.kind === 'linear' ? 'Pitch' : 'Step°'}>
-                  <input
-                    key={`spacing-${selectedPattern.spacingText}`}
-                    aria-label="Pattern spacing"
-                    list={VARIABLE_DATALIST_ID}
-                    defaultValue={selectedPattern.spacingText}
-                    size={Math.max(5, selectedPattern.spacingText.length + 1)}
-                    disabled={!!readOnly}
-                    onBlur={(e) => e.target.value.trim() !== selectedPattern.spacingText && handlePatternCommit('spacing', e.target.value.trim())}
-                    onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-                  />
-                </WindowRow>
+                <ValueField
+                  label={selectedPattern.kind === 'linear' ? 'Pitch' : 'Step'}
+                  labelWidth={64}
+                  aria-label="Pattern spacing"
+                  value={selectedPattern.spacingText}
+                  suffix={selectedPattern.kind === 'linear' ? undefined : '°'}
+                  disabled={!!readOnly}
+                  width={120}
+                  {...valueFieldProps}
+                  onCommit={(text) => text !== selectedPattern.spacingText && handlePatternCommit('spacing', text)}
+                />
               ) : (
-                selectedPattern.kind === 'circular' && <span style={{ opacity: 0.7 }}>Spread over the full circle</span>
+                selectedPattern.kind === 'circular' && <span className="ui-muted">Spread over the full circle</span>
               )}
-            </div>
-          </WindowSection>
+            </WindowSection>
           </div>
         )}
         {transformEditable && (
           <WindowSection title="Placement">
-            <WindowRow label="Gizmo">
-              {GIZMO_MODE_BUTTONS.map(({ mode, label }) => (
-                <button key={mode} onClick={() => setGizmoMode(mode)} aria-pressed={gizmoMode === mode} style={{ fontWeight: gizmoMode === mode ? 'bold' : 'normal' }}>
-                  {label}
-                </button>
-              ))}
-            </WindowRow>
+            <ToggleGroup<GizmoMode>
+              label="Gizmo"
+              fill
+              value={gizmoMode}
+              onChange={setGizmoMode}
+              options={GIZMO_MODE_BUTTONS.map(({ mode, label }) => ({ value: mode, label }))}
+            />
             {gizmoMode === 'rotate' && (
               <WindowRow label="Space">
-                {ROTATE_SPACE_BUTTONS.map(({ space, label }) => (
-                  <button key={space} onClick={() => setRotateSpace(space)} aria-pressed={rotateSpace === space} style={{ fontWeight: rotateSpace === space ? 'bold' : 'normal' }}>
-                    {label}
-                  </button>
-                ))}
+                <ToggleGroup<RotateSpace>
+                  label="Rotate space"
+                  size="sm"
+                  value={rotateSpace}
+                  onChange={setRotateSpace}
+                  options={ROTATE_SPACE_BUTTONS.map(({ space, label }) => ({ value: space, label }))}
+                />
               </WindowRow>
             )}
-            <WindowRow label="Position">
-              {(['X', 'Y', 'Z'] as const).map((label, axis) => {
-                const value = selectedMesh?.transform.translate[axis] ?? 0;
-                // M11: an axis written as an expression shows (and edits) the
-                // expression; typing a number detaches it.
-                const expr = selectedMesh?.transform.exprs?.translate[axis] ?? null;
-                const shown = expr ?? formatNumber(value);
-                return (
-                  <span key={label} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                    <span style={{ opacity: 0.6 }}>{label}</span>
-                    {/* Keyed on the value too, same reformat-after-commit reasoning as the parameter panel's inputs. */}
-                    <input
-                      key={`${primarySelectedIndex}-${axis}-${shown}`}
-                      type="text"
-                      inputMode="decimal"
-                      list={VARIABLE_DATALIST_ID}
+            <div className="ui-row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+              <span className="ui-row__label" style={{ lineHeight: 'var(--control-h)', minWidth: 52 }}>
+                Position
+              </span>
+              <span className="ui-vec3" role="group" aria-label="Position">
+                {(['X', 'Y', 'Z'] as const).map((label, axis) => {
+                  const value = selectedMesh?.transform.translate[axis] ?? 0;
+                  // M11: an axis written as an expression shows (and edits) the
+                  // expression; typing a number detaches it.
+                  const expr = selectedMesh?.transform.exprs?.translate[axis] ?? null;
+                  return (
+                    <ValueField
+                      key={`${primarySelectedIndex}-${axis}`}
+                      axis={label}
                       aria-label={`Position ${label}`}
-                      defaultValue={shown}
-                      size={expr ? Math.min(24, Math.max(5, expr.length + 1)) : 5}
+                      value={expr ?? formatNumber(value)}
                       title={expr ? `Set by an expression (comes to ${formatNumber(value)}). Type a number to detach it.` : 'A number, a variable name or an expression'}
-                      style={expr ? { fontFamily: 'monospace', color: '#9cdcfe', fontStyle: 'italic' } : { width: 46 }}
-                      onBlur={(e) => {
-                        if (e.target.value.trim() !== shown) handlePositionCommit(axis as 0 | 1 | 2, e.target.value);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') e.currentTarget.blur();
-                      }}
+                      {...valueFieldProps}
+                      // The part's own position is what an expression here comes to.
+                      resolve={() => formatNumber(value)}
+                      onDetach={(text) => handlePositionCommit(axis as 0 | 1 | 2, text)}
+                      onMakeVariable={expr ? undefined : () => startMakeVariable({ kind: 'position', axis: axis as 0 | 1 | 2 })}
+                      makeVariableLabel={`Make position ${label} a variable`}
+                      onCommit={(text) => handlePositionCommit(axis as 0 | 1 | 2, text)}
                     />
-                    {!expr && (
-                      <button
-                        className="make-variable"
-                        aria-label={`Make position ${label} a variable`}
-                        title="Make variable: name this position at the top of the file"
-                        onClick={() => startMakeVariable({ kind: 'position', axis: axis as 0 | 1 | 2 })}
-                        style={{ fontSize: 11, padding: '0 3px', fontStyle: 'italic' }}
-                      >
-                        ƒx
-                      </button>
-                    )}
-                  </span>
-                );
-              })}
-            </WindowRow>
+                  );
+                })}
+              </span>
+            </div>
             {lockNote && (
-              <span role="note" data-testid="gizmo-lock-note" style={{ color: '#9cdcfe', opacity: 0.85 }}>
+              <span role="note" data-testid="gizmo-lock-note" className="ui-field__message" style={{ maxWidth: 'none', color: 'var(--info)' }}>
                 {lockNote}
               </span>
             )}
             <WindowRow label="Mirror">
               {MIRROR_AXIS_BUTTONS.map(({ axis, label }) => (
-                <button key={axis} onClick={() => handleMirrorAxis(axis)}>
+                <Button key={axis} size="sm" onClick={() => handleMirrorAxis(axis)}>
                   {label}
-                </button>
+                </Button>
               ))}
             </WindowRow>
           </WindowSection>
@@ -2711,150 +2783,137 @@ export function App() {
           <WindowSection title="Appearance">
             {transformEditable && (
               <WindowRow label="Color">
-                <input type="color" aria-label="Color" value={rgbToHex(selectedMesh?.transform.color ?? null)} onChange={(e) => handleColorChange(e.target.value)} />
-                {selectedMesh?.transform.color && <button onClick={handleClearColor}>Clear</button>}
+                <ColorField
+                  aria-label="Color"
+                  hex={selectedMesh?.transform.color ? rgbToHex(selectedMesh.transform.color) : null}
+                  text={selectedMesh?.transform.color ? (selectedMesh.transform.colorText ?? rgbToHex(selectedMesh.transform.color)) : null}
+                  onPickHex={handleColorChange}
+                  onPickName={handleNamedColor}
+                  onClear={handleClearColor}
+                />
               </WindowRow>
             )}
             <WindowRow label="Modifier">
-              {MODIFIER_BUTTONS.map(({ modifier, label }) => (
-                <button
-                  key={modifier}
-                  onClick={() => handleModifierToggle(modifier)}
-                  aria-pressed={selectedModifier === modifier}
-                  style={{ fontWeight: selectedModifier === modifier ? 'bold' : 'normal' }}
-                >
-                  {label}
-                </button>
-              ))}
+              <span role="group" aria-label="Modifier" className="ui-row__controls">
+                {MODIFIER_BUTTONS.map(({ modifier, label }) => (
+                  <Button key={modifier} size="sm" onClick={() => handleModifierToggle(modifier)} pressed={selectedModifier === modifier}>
+                    {label}
+                  </Button>
+                ))}
+              </span>
             </WindowRow>
           </WindowSection>
         )}
         {makeVar && (
           <form
             aria-label="Make variable"
+            className="ui-callout ui-callout--info"
+            style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
             onSubmit={(e) => {
               e.preventDefault();
               handleMakeVariable(String(new FormData(e.currentTarget).get('name') ?? '').trim());
             }}
-            style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: '#22323f', border: '1px solid #3d5366', borderRadius: 4 }}
           >
             <WindowRow label="Variable named">
-              <input name="name" aria-label="Variable name" defaultValue={makeVar.name} autoFocus size={14} style={{ fontFamily: 'monospace' }} />
+              <input name="name" aria-label="Variable name" defaultValue={makeVar.name} autoFocus size={14} className="ui-mono" />
             </WindowRow>
-            <span style={{ opacity: 0.7 }}>It goes at the top of the file, and the name replaces the value here.</span>
+            <span className="ui-muted">It goes at the top of the file, and the name replaces the value here.</span>
             {makeVar.error && (
-              <span role="alert" style={{ color: '#e8a05a' }}>
+              <span role="alert" className="ui-field__message ui-field__message--error">
                 {makeVar.error}
               </span>
             )}
             <span style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-              <button type="submit">Make variable</button>
-              <button type="button" onClick={() => setMakeVar(null)}>
+              <Button type="submit" variant="primary" size="sm">
+                Make variable
+              </Button>
+              <Button size="sm" onClick={() => setMakeVar(null)}>
                 Cancel
-              </button>
+              </Button>
             </span>
           </form>
         )}
       </FloatingWindow>
     ) : null;
 
+  const statusState = status.startsWith('Render failed') || parseErrorCount ? 'error' : status.startsWith('Rendering') ? 'busy' : 'ok';
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', fontFamily: 'sans-serif' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          padding: '6px 12px',
-          background: '#1e1e1e',
-          color: '#ccc',
-          fontSize: 13,
-          borderBottom: '1px solid #333',
-        }}
-      >
-        <button onClick={handleOpen}>Open .scad file...</button>
-        <button onClick={() => void handleSave(false)} title="Save (Ctrl+S)">
+    <div className="app">
+      <div className="app-topbar">
+        <Button onClick={handleOpen}>Open .scad file...</Button>
+        <Button onClick={() => void handleSave(false)} title="Save (Ctrl+S)">
           Save
-        </button>
-        <button onClick={() => void handleSave(true)} title="Save As (Ctrl+Shift+S)">
+        </Button>
+        <Button onClick={() => void handleSave(true)} title="Save As (Ctrl+Shift+S)">
           Save As...
-        </button>
-        <button onClick={() => setResetViewToken((t) => t + 1)}>Reset View</button>
-        <button onClick={() => focusSelectionRef.current()} title="Frame the selected part, keeping the view angle (F)">
+        </Button>
+        <span className="app-divider" />
+        <Button variant="ghost" onClick={() => setResetViewToken((t) => t + 1)}>
+          Reset View
+        </Button>
+        <Button variant="ghost" onClick={() => focusSelectionRef.current()} title="Frame the selected part, keeping the view angle (F)">
           Focus
-        </button>
-        <select aria-label="Shading mode" title="How the 3D view draws the model" value={shading} onChange={(e) => setShading(e.target.value as ShadingMode)}>
-          {SHADING_OPTIONS.map(({ mode, label }) => (
-            <option key={mode} value={mode}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <button onClick={() => setSettingsOpen(true)} title="Settings (editor font, quick preview)">
-          Settings
-        </button>
-        <button onClick={() => setVariablesOpen((o) => !o)} aria-pressed={variablesOpen} title="Show or hide the variables panel">
+        </Button>
+        <Select<ShadingMode>
+          aria-label="Shading mode"
+          title="How the 3D view draws the model"
+          value={shading}
+          width={168}
+          options={SHADING_OPTIONS.map(({ mode, label }) => ({ value: mode, label }))}
+          onChange={setShading}
+        />
+        <span className="app-divider" />
+        <Button variant="ghost" onClick={() => setVariablesOpen((o) => !o)} pressed={variablesOpen} title="Show or hide the variables panel">
           Variables{variables.length > 0 ? ` (${variables.length})` : ''}
-        </button>
-        <span title={dirty ? 'Unsaved changes' : undefined}>
+        </Button>
+        <Button variant="ghost" onClick={() => setSettingsOpen(true)} title="Settings (theme, editor font, quick preview)">
+          Settings
+        </Button>
+        <span className="app-topbar__file" title={dirty ? 'Unsaved changes' : undefined}>
           {filePath ?? '(unsaved default example)'}
-          {dirty ? ' •' : ''}
+          {dirty && <span className="app-topbar__dirty" aria-label="unsaved" />}
         </span>
-        <span style={{ marginLeft: 'auto', opacity: 0.7 }}>
+        <span className="app-status" data-testid="render-status" data-state={statusState}>
+          <span className="app-status__dot" aria-hidden />
           {parseErrorCount ? `${parseErrorCount} parse error(s) — ` : ''}
           {status}
         </span>
       </div>
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: 16,
-          padding: '6px 12px',
-          background: '#252526',
-          color: '#ccc',
-          fontSize: 12,
-          borderBottom: '1px solid #333',
-        }}
-      >
-        {readOnly && <span style={{ opacity: 0.7 }}>Viewing a library module (read-only)</span>}
+      <div className="app-toolbar">
+        {readOnly && <span className="ui-muted">Viewing a library module (read-only)</span>}
         {!readOnly && !sketching && (
-        <span role="group" aria-label="Insert" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          Insert:
-          {INSERT_TOOLS.map((tool) => (
-            <button key={tool.id} onClick={() => handleInsertTool(tool)}>
-              {tool.label}
-            </button>
-          ))}
-        </span>
+          <span role="group" aria-label="Insert" className="app-group">
+            <span className="app-group__label">Insert</span>
+            {INSERT_TOOLS.map((tool) => (
+              <Button key={tool.id} onClick={() => handleInsertTool(tool)}>
+                {tool.label}
+              </Button>
+            ))}
+          </span>
         )}
         {!readOnly && !sketching && (
-          <span role="group" aria-label="Operations" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
+          <span role="group" aria-label="Operations" className="app-group">
+            <Button
               onClick={() => startTool('extrude', { extrudeOp: lastOps.current.extrude })}
               disabled={extrudeBlocked !== null}
-              aria-pressed={tool?.kind === 'extrude'}
+              pressed={tool?.kind === 'extrude'}
               title={extrudeBlocked ?? 'Extrude a 2D profile (the selected one, if it is 2D): Linear or Rotate, in the window'}
             >
               Extrude
-            </button>
-            <button
+            </Button>
+            <Button
               onClick={() => startTool('boolean', { booleanOp: lastOps.current.boolean })}
-              aria-pressed={tool?.kind === 'boolean'}
+              pressed={tool?.kind === 'boolean'}
               title="Union, Difference or Intersection of parts (the selected ones fill the slots), in the window"
             >
               Boolean
-            </button>
+            </Button>
           </span>
         )}
         {!readOnly && !sketching && visibleCustomTools.length > 0 && (
-          <span
-            role="group"
-            aria-label="Custom modules"
-            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 6px', borderLeft: '2px solid #c586c0' }}
-          >
-            Custom:
+          <span role="group" aria-label="Custom modules" className="app-group app-group--custom">
+            <span className="app-group__label">Custom</span>
             {visibleCustomTools.length > CUSTOM_TOOL_LIMIT && (
               <input
                 type="search"
@@ -2869,127 +2928,107 @@ export function App() {
               .filter((t) => t.label.toLowerCase().includes(customFilter.trim().toLowerCase()))
               .slice(0, CUSTOM_TOOL_LIMIT)
               .map((tool) => (
-                <button
-                  key={tool.id}
-                  title={toolTitle(tool)}
-                  onClick={() => handleInsertTool(tool)}
-                  style={{ fontStyle: tool.useDirective ? 'italic' : 'normal' }}
-                >
+                <Button key={tool.id} title={toolTitle(tool)} onClick={() => handleInsertTool(tool)} style={{ fontStyle: tool.useDirective ? 'italic' : 'normal' }}>
                   {tool.label}
-                </button>
+                </Button>
               ))}
           </span>
         )}
         {(sketchAllowed || sketching) && (
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {pickingFace ? (
-            <>
-              <span style={{ opacity: 0.7 }}>Click a face of an existing shape to sketch on it…</span>
-              <button onClick={() => setPickingFace(false)}>Cancel</button>
-            </>
-          ) : activeSketchPlane === null ? (
-            <>
-              Sketch:
-              {SKETCH_PLANE_BUTTONS.map(({ plane, label }) => (
-                <button
-                  key={plane}
-                  onClick={() => {
-                    setActiveSketchPlane(buildGlobalSketchPlane(plane));
-                    setEditingSketchIndex(null);
-                    resetSketch();
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-              <button onClick={() => setPickingFace(true)}>Pick Face</button>
-              {selectedSketchProfile && <button onClick={handleEditSketch}>Edit Sketch</button>}
-              {selectedSketchProfile && !selectedSketchProfile.extruded && !selectedSketchProfile.offset && (
-                <button onClick={handleOffsetSketch} title="Wrap the selected sketch in offset(r=1); edit r in the parameter panel (negative insets)">
-                  Offset
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <span style={{ opacity: 0.7 }}>{sketchPlaneLabel(activeSketchPlane.kind, editingSketchIndex !== null)}:</span>
-              <span role="group" aria-label="Sketch tools" style={{ display: 'contents' }}>
-              {SKETCH_TOOL_BUTTONS.map(({ tool, label }) => (
-                <button
-                  key={tool}
-                  onClick={() => handleSelectSketchTool(tool)}
-                  aria-pressed={sketchTool === tool}
-                  style={{ fontWeight: sketchTool === tool ? 'bold' : 'normal' }}
-                >
-                  {label}
-                </button>
-              ))}
-              </span>
-              {(sketchTool === 'arc' || sketchTool === 'circle') && (
-                <select
-                  aria-label="Curve segments"
-                  title="Segments in a full circle (an arc gets the same density)"
-                  value={curveSegments}
-                  onChange={(e) => setCurveSegments(Number(e.target.value))}
-                >
-                  {CURVE_SEGMENT_OPTIONS.map((n) => (
-                    <option key={n} value={n}>
-                      {n} segments
-                    </option>
+          <span className="app-group">
+            {pickingFace ? (
+              <>
+                <span className="ui-muted">Click a face of an existing shape to sketch on it…</span>
+                <Button onClick={() => setPickingFace(false)}>Cancel</Button>
+              </>
+            ) : activeSketchPlane === null ? (
+              <>
+                <span className="app-group__label">Sketch</span>
+                {SKETCH_PLANE_BUTTONS.map(({ plane, label }) => (
+                  <Button
+                    key={plane}
+                    onClick={() => {
+                      setActiveSketchPlane(buildGlobalSketchPlane(plane));
+                      setEditingSketchIndex(null);
+                      resetSketch();
+                    }}
+                  >
+                    {label}
+                  </Button>
+                ))}
+                <Button onClick={() => setPickingFace(true)}>Pick Face</Button>
+                {selectedSketchProfile && <Button onClick={handleEditSketch}>Edit Sketch</Button>}
+                {selectedSketchProfile && !selectedSketchProfile.extruded && !selectedSketchProfile.offset && (
+                  <Button onClick={handleOffsetSketch} title="Wrap the selected sketch in offset(r=1); edit r in the parameter panel (negative insets)">
+                    Offset
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="ui-muted">{sketchPlaneLabel(activeSketchPlane.kind, editingSketchIndex !== null)}:</span>
+                <span role="group" aria-label="Sketch tools" className="app-group">
+                  {SKETCH_TOOL_BUTTONS.map(({ tool, label }) => (
+                    <Button key={tool} onClick={() => handleSelectSketchTool(tool)} pressed={sketchTool === tool}>
+                      {label}
+                    </Button>
                   ))}
-                </select>
-              )}
-              <button onClick={handleUndoSketch} disabled={sketchHistory.length === 0 && toolAnchors.length === 0}>
-                Undo
-              </button>
-              {editingSketchIndex !== null ? (
-                <>
-                  <button onClick={handleSaveSketch} disabled={committableProfiles(sketch).length === 0 || sketchHistory.length === 0}>
-                    Save Sketch
-                  </button>
-                  <button onClick={handleExitSketch}>Cancel</button>
-                </>
-              ) : (
-                <>
-                  <button onClick={handleFinishSketch} disabled={committableProfiles(sketch).length === 0}>
-                    Finish Sketch
-                  </button>
-                  <button onClick={handleExitSketch}>Exit Sketch</button>
-                </>
-              )}
-              {snapControls}
-            </>
-          )}
-        </span>
+                </span>
+                {(sketchTool === 'arc' || sketchTool === 'circle') && (
+                  <Select<number>
+                    aria-label="Curve segments"
+                    title="Segments in a full circle (an arc gets the same density)"
+                    value={curveSegments}
+                    options={CURVE_SEGMENT_OPTIONS.map((n) => ({ value: n, label: `${n} segments` }))}
+                    onChange={setCurveSegments}
+                  />
+                )}
+                <Button onClick={handleUndoSketch} disabled={sketchHistory.length === 0 && toolAnchors.length === 0}>
+                  Undo
+                </Button>
+                {editingSketchIndex !== null ? (
+                  <>
+                    <Button variant="primary" onClick={handleSaveSketch} disabled={committableProfiles(sketch).length === 0 || sketchHistory.length === 0}>
+                      Save Sketch
+                    </Button>
+                    <Button onClick={handleExitSketch}>Cancel</Button>
+                  </>
+                ) : (
+                  <>
+                    <Button variant="primary" onClick={handleFinishSketch} disabled={committableProfiles(sketch).length === 0}>
+                      Finish Sketch
+                    </Button>
+                    <Button onClick={handleExitSketch}>Exit Sketch</Button>
+                  </>
+                )}
+                {snapControls}
+              </>
+            )}
+          </span>
         )}
         {transformEditable && !sketching && (
-          <span role="group" aria-label="Constrain" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            Constrain:
-            <button onClick={() => startTool('distance')} aria-pressed={tool?.kind === 'distance'} title="Place one part a distance from another, as an expression that follows it">
+          <span role="group" aria-label="Constrain" className="app-group">
+            <span className="app-group__label">Constrain</span>
+            <Button onClick={() => startTool('distance')} pressed={tool?.kind === 'distance'} title="Place one part a distance from another, as an expression that follows it">
               Distance
-            </button>
-            <button onClick={() => startTool('align')} aria-pressed={tool?.kind === 'align'} title="Line up one part's edge or center with another's, as an expression that follows it">
+            </Button>
+            <Button onClick={() => startTool('align')} pressed={tool?.kind === 'align'} title="Line up one part's edge or center with another's, as an expression that follows it">
               Align
-            </button>
-            <span
-              data-testid="constrain-experimental"
+            </Button>
+            <Badge
+              tone="experimental"
+              testId="constrain-experimental"
               title="Distance and Align are temporary: they will be redone with a real constraint solver (picking faces, with dimension lines). What they write stays plain OpenSCAD."
-              style={{ fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5, color: '#e8a05a', border: '1px solid #e8a05a', borderRadius: 3, padding: '0 4px' }}
             >
               experimental
-            </span>
-            <button onClick={() => startTool('pattern')} aria-pressed={tool?.kind === 'pattern'} title="Copies of a part in a row or around an axis, as a for loop">
+            </Badge>
+            <Button onClick={() => startTool('pattern')} pressed={tool?.kind === 'pattern'} title="Copies of a part in a row or around an axis, as a for loop">
               Pattern
-            </button>
+            </Button>
           </span>
         )}
       </div>
-      <datalist id={VARIABLE_DATALIST_ID}>
-        {variables.map((v) => (
-          <option key={`${v.name}:${v.line}`} value={v.name} />
-        ))}
-      </datalist>
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+      <div className="app-main">
         {variablesOpen && (
           <VariablesPanel
             variables={variables}
@@ -3003,10 +3042,13 @@ export function App() {
             module={variablesModule}
             included={includedSections}
             onClose={() => setVariablesOpen(false)}
+            valueProps={valueFieldProps}
           />
         )}
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="app-editor">
           <Editor
+            theme={appliedTheme}
+            undoGroup={undoGroup}
             value={source}
             onChange={handleSourceChange}
             nodes={readOnly ? [] : sceneNodes}
@@ -3024,7 +3066,7 @@ export function App() {
             documentKey={documentToken}
           />
         </div>
-        <div style={{ flex: 1, minWidth: 0, borderLeft: '1px solid #333', position: 'relative' }}>
+        <div className="app-viewport">
           {renderStartedAt !== null && renderIsSlow && <RenderProgressOverlay progressRef={renderProgressRef} onCancel={handleCancelRender} />}
           <RenderDetailBadge detail={renderDetail} rendering={renderStartedAt !== null} onRender={handleFullRender} />
           {tool && (
@@ -3043,26 +3085,7 @@ export function App() {
           {activeSketchPlane && (
             // M10b: the sketch tool's hint sits over the viewport, top center,
             // so the sketch toolbar stays one row.
-            <div
-              data-testid="sketch-hint"
-              role="status"
-              style={{
-                position: 'absolute',
-                top: 8,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                maxWidth: 'calc(100% - 260px)',
-                zIndex: 10,
-                pointerEvents: 'none',
-                background: 'rgba(30,30,30,0.85)',
-                color: '#ddd',
-                fontSize: 12,
-                fontFamily: 'sans-serif',
-                padding: '4px 10px',
-                borderRadius: 4,
-                textAlign: 'center',
-              }}
-            >
+            <div data-testid="sketch-hint" role="status" className="vp-overlay vp-hint">
               {sketchToolHint(sketchTool, toolAnchors.length, sketch.open.length)} ({sketch.profiles.length} loop
               {sketch.profiles.length === 1 ? '' : 's'}, {allSketchPoints(sketch).length} points)
             </div>
@@ -3100,6 +3123,7 @@ export function App() {
               cuttersFirst={workingSet?.containerCall === 'difference'}
               stale={renderStartedAt !== null && renderIsSlow}
               shading={shading}
+              theme={appliedTheme}
             />
           </ErrorBoundary>
         </div>
@@ -3109,19 +3133,25 @@ export function App() {
   );
 }
 
-// M11: the variable names offered while typing in a value field.
-const VARIABLE_DATALIST_ID = 'scad-variable-names';
+type ValueFieldShared = Pick<
+  React.ComponentProps<typeof ValueField>,
+  'names' | 'knownNames' | 'resolve' | 'onStepVariable' | 'onGoToVariable' | 'onScrubStart' | 'onScrubEnd'
+>;
 
 // M8: one parameter-panel field, its widget inferred from the parameter's
 // default (or the argument's own literal; see paramPanel.ts). Every widget
 // commits OpenSCAD source text, so a commit is the same targeted argument
-// patch whichever widget made it.
+// patch whichever widget made it. M19a: numbers, angles and vectors are
+// ValueFields (variables as chips, expressions as their result, stepping and
+// scrubbing); choices and fonts are themed selects.
 function ParamField({
   field,
   onCommit,
   disabled = false,
   fonts = null,
   onMakeVariable,
+  valueProps,
+  callName,
 }: {
   field: PanelField;
   onCommit: (valueText: string) => void;
@@ -3130,100 +3160,108 @@ function ParamField({
   fonts?: FontEntry[] | null;
   // M11: offered for a value that is a literal (or not passed yet).
   onMakeVariable?: () => void;
+  valueProps: ValueFieldShared;
+  // The call's name, for the built-in parameters that can't go negative.
+  callName?: string | null;
 }) {
   const unset = field.valueText === null;
+  const min = paramMin(callName, field.label);
   const shown = field.valueText ?? field.param?.defaultText ?? '';
   const label = `Parameter ${field.label}`;
-  const commitOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') e.currentTarget.blur();
-  };
   const title = field.param?.required
     ? `${field.label} is required (no default)`
     : unset
       ? `Not passed: uses the default ${field.param?.defaultText ?? ''}. Edit to pass a value.`
       : undefined;
+  const makeVariableLabel = `Make ${field.label} a variable`;
+  const rowLabel = (
+    <span className={field.param?.required ? 'ui-field__message--error' : undefined} style={unset ? { fontStyle: 'italic' } : undefined} data-param-label={field.label}>
+      {field.label}
+    </span>
+  );
   let control: React.ReactNode;
   switch (field.widget) {
     case 'checkbox':
       control = (
-        <input
-          type="checkbox"
-          aria-label={label}
-          defaultChecked={shown.trim() === 'true'}
-          onChange={(e) => onCommit(e.target.checked ? 'true' : 'false')}
-        />
-      );
-      break;
-    case 'number':
-    case 'angle':
-      control = (
-        <>
-          <input
-            // M11: text, not number, so a variable name or an expression
-            // can be typed (names autocomplete from the variables list).
-            type="text"
-            inputMode="decimal"
-            list={VARIABLE_DATALIST_ID}
-            aria-label={label}
-            size={5}
-            style={{ width: 64 }}
-            defaultValue={unset ? undefined : shown}
-            placeholder={unset ? shown : undefined}
-            onBlur={(e) => {
-              if (e.target.value !== '' && e.target.value !== field.valueText) onCommit(e.target.value);
-            }}
-            onKeyDown={commitOnEnter}
-          />
-          {field.widget === 'angle' && (
-            <input
-              type="range"
-              aria-label={`${label} slider`}
-              min={Math.min(0, Number(shown) || 0)}
-              max={Math.max(360, Number(shown) || 0)}
-              step={1}
-              defaultValue={Number(shown) || 0}
-              style={{ width: 90 }}
-              onPointerUp={(e) => onCommit(e.currentTarget.value)}
-              onKeyUp={(e) => onCommit(e.currentTarget.value)}
-            />
+        <span className="ui-row__controls">
+          <input type="checkbox" aria-label={label} defaultChecked={shown.trim() === 'true'} onChange={(e) => onCommit(e.target.checked ? 'true' : 'false')} />
+          {unset && <span className="ui-faint">default {shown || 'false'}</span>}
+          {onMakeVariable && (
+            <Button size="sm" variant="ghost" className="make-variable ui-field__fx" style={{ opacity: 1 }} aria-label={makeVariableLabel} title="Make variable: name this value at the top of the file and use the name here" onClick={onMakeVariable}>
+              ƒx
+            </Button>
           )}
-          {field.widget === 'angle' && <span style={{ opacity: 0.6 }}>°</span>}
-        </>
-      );
-      break;
-    case 'xyz': {
-      const parts = parseVec3(shown) ?? ['0', '0', '0'];
-      const commitXyz = (container: HTMLElement) => {
-        const values = [...container.querySelectorAll('input')].map((input, k) => (input.value === '' ? parts[k] : input.value));
-        const next = `[${values.join(', ')}]`;
-        if (unset || next.replace(/\s/g, '') !== shown.replace(/\s/g, '')) onCommit(next);
-      };
-      control = (
-        <span
-          style={{ display: 'flex', gap: 2 }}
-          onBlur={(e) => {
-            // Commit once focus leaves the whole X/Y/Z group.
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commitXyz(e.currentTarget);
-          }}
-        >
-          {(['X', 'Y', 'Z'] as const).map((axis, k) => (
-            <input
-              key={axis}
-              type="text"
-              inputMode="decimal"
-              list={VARIABLE_DATALIST_ID}
-              aria-label={`${label} ${axis}`}
-              style={{ width: 52 }}
-              defaultValue={unset ? undefined : parts[k]}
-              placeholder={unset ? parts[k] : axis}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') commitXyz(e.currentTarget.parentElement!);
-              }}
-            />
-          ))}
         </span>
       );
       break;
+    case 'number':
+    case 'angle': {
+      const valueField = (
+        <ValueField
+          label={rowLabel}
+          labelWidth={64}
+          aria-label={label}
+          value={field.valueText}
+          placeholder={unset ? shown : undefined}
+          suffix={field.widget === 'angle' ? '°' : undefined}
+          title={title}
+          min={min}
+          disabled={disabled}
+          {...valueProps}
+          onMakeVariable={onMakeVariable}
+          makeVariableLabel={makeVariableLabel}
+          onDetach={onCommit}
+          onCommit={onCommit}
+        />
+      );
+      if (field.widget !== 'angle') return valueField;
+      // An angle (a parameter used inside rotate()) also gets a 0-360 slider.
+      return (
+        <div className="ui-param-angle">
+          {valueField}
+          <input
+            type="range"
+            className="ui-range"
+            aria-label={`${label} slider`}
+            disabled={disabled}
+            min={Math.min(0, Number(shown) || 0)}
+            max={Math.max(360, Number(shown) || 0)}
+            step={1}
+            key={shown}
+            defaultValue={Number(shown) || 0}
+            onPointerUp={(e) => onCommit(e.currentTarget.value)}
+            onKeyUp={(e) => onCommit(e.currentTarget.value)}
+          />
+        </div>
+      );
+    }
+    case 'xyz': {
+      const parts = parseVec3(shown) ?? ['0', '0', '0'];
+      const current = unset ? null : (parseVec3(field.valueText!) ?? parts);
+      return (
+        <div className="ui-row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }} title={title}>
+          <span className="ui-row__label" style={{ lineHeight: 'var(--control-h)', minWidth: 52 }}>
+            {rowLabel}
+          </span>
+          <Vec3Field
+            aria-label={label}
+            value={current as [string, string, string] | null}
+            placeholder={parts as [string, string, string]}
+            disabled={disabled}
+            min={min}
+            {...valueProps}
+            onCommit={(next) => {
+              const text = `[${next.join(', ')}]`;
+              if (unset || text.replace(/\s/g, '') !== shown.replace(/\s/g, '')) onCommit(text);
+            }}
+          />
+          {onMakeVariable && (
+            <Button size="sm" variant="ghost" className="make-variable ui-field__fx" style={{ opacity: 1, marginTop: 4 }} aria-label={makeVariableLabel} title="Make variable: name this value at the top of the file and use the name here" onClick={onMakeVariable}>
+              ƒx
+            </Button>
+          )}
+        </div>
+      );
     }
     case 'text': {
       const text = /^\s*"/.test(shown) ? unquoteScadString(shown) : shown;
@@ -3231,14 +3269,16 @@ function ParamField({
         <input
           type="text"
           aria-label={label}
-          size={Math.max(6, text.length)}
+          style={{ width: 168 }}
           defaultValue={unset ? undefined : text}
           placeholder={unset ? text : undefined}
           onBlur={(e) => {
             const next = quoteScadString(e.target.value);
             if ((unset && e.target.value !== '') || (!unset && next !== field.valueText)) onCommit(next);
           }}
-          onKeyDown={commitOnEnter}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
         />
       );
       break;
@@ -3247,14 +3287,14 @@ function ParamField({
       const current = /^\s*"/.test(shown) ? unquoteScadString(shown) : shown;
       const choices = field.param?.choices ?? [];
       control = (
-        <select aria-label={label} defaultValue={current} onChange={(e) => onCommit(quoteScadString(e.target.value))}>
-          {!choices.includes(current) && <option value={current}>{current}</option>}
-          {choices.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+        <Select<string>
+          aria-label={label}
+          value={current}
+          width={168}
+          disabled={disabled}
+          options={[...(choices.includes(current) ? [] : [{ value: current, label: current }]), ...choices.map((c) => ({ value: c, label: c }))]}
+          onChange={(v) => onCommit(quoteScadString(v))}
+        />
       );
       break;
     }
@@ -3267,30 +3307,29 @@ function ParamField({
       const match = findOption(current, groups);
       const missing = fonts !== null && !isFontAvailable(current, fonts);
       control = (
-        <>
-          <select
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+          <SearchSelect
             aria-label={label}
             value={match?.value ?? current}
-            style={{ maxWidth: 220, fontFamily: current.split(':')[0] }}
-            onChange={(e) => onCommit(quoteScadString(e.target.value))}
-          >
-            {!match && <option value={current}>{fonts === null ? current : `${current} (not installed)`}</option>}
-            {groups.map((g) => (
-              <optgroup key={g.label} label={g.label}>
-                {g.options.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+            width={190}
+            disabled={disabled}
+            fallbackLabel={fonts === null ? current : `${current} (not installed)`}
+            placeholder="Filter fonts"
+            triggerStyle={{ fontFamily: `"${current.split(':')[0]}", var(--font-ui)` }}
+            groups={groups.map((g) => ({
+              label: g.label,
+              options: g.options.map((o) => ({ value: o.value, label: o.label, render: <span style={{ fontFamily: `"${o.value.split(':')[0]}"` }}>{o.label}</span> })),
+            }))}
+            onChange={(v) => onCommit(quoteScadString(v))}
+          />
           {missing && (
-            <span role="note" style={{ color: '#e8a05a' }} title="OpenSCAD substitutes another font when the named one isn't installed. Install the font, or add it to the project with use <font.ttf>.">
-              Not installed here: renders in a substitute font
-            </span>
+            <Callout tone="warning">
+              <span title="OpenSCAD substitutes another font when the named one isn't installed. Install the font, or add it to the project with use <font.ttf>.">
+                Not installed here: renders in a substitute font
+              </span>
+            </Callout>
           )}
-        </>
+        </span>
       );
       break;
     }
@@ -3298,15 +3337,17 @@ function ParamField({
       control = (
         <input
           type="text"
-          list={VARIABLE_DATALIST_ID}
+          className="ui-mono"
           aria-label={label}
-          size={Math.max(4, shown.length)}
+          style={{ width: 168 }}
           defaultValue={unset ? undefined : shown}
           placeholder={unset ? shown || 'required' : undefined}
           onBlur={(e) => {
             if (e.target.value.trim() !== '' && e.target.value !== field.valueText) onCommit(e.target.value);
           }}
-          onKeyDown={commitOnEnter}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
         />
       );
   }
@@ -3314,23 +3355,12 @@ function ParamField({
     // A fieldset disables every input of the widget at once (read-only
     // library modules, M9).
     <fieldset disabled={disabled} style={{ display: 'contents' }}>
-    <span style={{ display: 'flex', alignItems: 'center', gap: 4, opacity: unset ? 0.75 : 1 }} title={title}>
-      <span style={{ opacity: 0.6, fontStyle: unset ? 'italic' : 'normal', color: field.param?.required ? '#e8a05a' : undefined }}>
-        {field.label}:
+      <span className="ui-row" title={title} style={{ alignItems: 'flex-start' }}>
+        <span className="ui-row__label" style={{ lineHeight: 'var(--control-h)', minWidth: 64 }}>
+          {rowLabel}
+        </span>
+        {control}
       </span>
-      {control}
-      {onMakeVariable && (field.widget === 'number' || field.widget === 'angle' || field.widget === 'xyz' || field.widget === 'checkbox') && (
-        <button
-          className="make-variable"
-          aria-label={`Make ${field.label} a variable`}
-          title="Make variable: name this value at the top of the file and use the name here"
-          onClick={onMakeVariable}
-          style={{ fontSize: 11, padding: '0 4px', fontStyle: 'italic' }}
-        >
-          ƒx
-        </button>
-      )}
-    </span>
     </fieldset>
   );
 }

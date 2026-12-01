@@ -8,7 +8,7 @@
 // The only app hooks used are the two that already exist for manual
 // verification: window.__testSetSource (App.tsx) to load a document without
 // typing it, and window.__testEditor (Editor.tsx) to read the editor text.
-import { _electron as electron, test as base, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, test as base, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -44,10 +44,21 @@ export class ScadApp {
     return this.page.getByRole('button', { name, exact: typeof name === 'string' });
   }
 
+  /** M19a: pick an option from a themed dropdown (Select / SearchSelect) by its label. */
+  async chooseOption(trigger: Locator, option: string): Promise<void> {
+    await trigger.click();
+    const popup = this.page.getByRole('listbox').last();
+    // A searchable one (the font picker): filter first, so long lists don't need scrolling.
+    const filter = this.page.getByLabel(/^Filter /);
+    if (await filter.count()) await filter.last().fill(option);
+    await popup.getByRole('option', { name: option, exact: true }).click();
+    await expect(popup).toBeHidden();
+  }
+
   /** The status text at the right of the top bar ("Rendered", "Rendering...", ...). */
   async status(): Promise<string> {
     return this.page.evaluate(
-      () => [...document.querySelectorAll('span')].find((s) => (s as HTMLElement).style.marginLeft === 'auto')?.textContent ?? '',
+      () => document.querySelector('[data-testid=render-status]')?.textContent ?? '',
     );
   }
 
@@ -64,7 +75,7 @@ export class ScadApp {
       const w = window as unknown as { __e2eSawRendering: boolean; __e2eObserver?: MutationObserver };
       w.__e2eSawRendering = false;
       w.__e2eObserver?.disconnect();
-      const el = [...document.querySelectorAll('span')].find((s) => (s as HTMLElement).style.marginLeft === 'auto');
+      const el = document.querySelector('[data-testid=render-status]');
       if (!el) return;
       w.__e2eObserver = new MutationObserver(() => {
         if (el.textContent?.includes('Rendering')) w.__e2eSawRendering = true;
@@ -197,7 +208,7 @@ export class ScadApp {
   /** M18: Settings > Rendering > Quick preview, through the real dialog. */
   async setQuickPreview(mode: 'auto' | 'always' | 'off'): Promise<void> {
     await this.button('Settings').click();
-    await this.page.getByLabel('Quick preview').selectOption(mode);
+    await this.chooseOption(this.page.getByLabel('Quick preview'), { auto: 'Auto: only slow parts (2 s or more)', always: 'Always', off: 'Off: always full detail' }[mode]);
     await this.button('Close settings').click();
   }
 

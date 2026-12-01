@@ -135,7 +135,7 @@ test.describe('M7.5 sketch mode', () => {
     next = await scad.viewportShot();
     expect(next.equals(shot), 'step arrow moves the camera').toBe(false);
     shot = next;
-    await scad.page.locator('select').last().selectOption({ label: 'Wireframe' });
+    await scad.chooseOption(scad.page.getByLabel('Shading mode'), 'Wireframe');
     await scad.page.waitForTimeout(500);
     expect((await scad.viewportShot()).equals(shot), 'wireframe shading').toBe(false);
   });

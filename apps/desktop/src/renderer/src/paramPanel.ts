@@ -85,3 +85,25 @@ export function parseVec3(text: string): [string, string, string] | null {
   const m = /^\s*\[\s*([^,\]]+?)\s*,\s*([^,\]]+?)\s*,\s*([^,\]]+?)\s*\]\s*$/.exec(text);
   return m ? [m[1], m[2], m[3]] : null;
 }
+
+// M19a (Jordan, 2026-12-01: scrubbing let a size go negative and the part
+// vanished): the smallest value stepping or scrubbing gives a built-in
+// parameter that can't be negative. Typing is not limited: OpenSCAD's own
+// rules decide what a typed value does. Undefined means no limit
+// (positions, angles, offsets, anything in a user module).
+const NON_NEGATIVE: Record<string, readonly string[]> = {
+  cube: ['size'],
+  sphere: ['r', 'd'],
+  cylinder: ['h', 'r', 'r1', 'r2', 'd', 'd1', 'd2'],
+  circle: ['r', 'd'],
+  square: ['size'],
+  text: ['size', 'spacing'],
+  linear_extrude: ['height', 'slices', 'scale'],
+};
+const COUNTS = new Set(['$fn', '$fa', '$fs']);
+
+export function paramMin(callName: string | null | undefined, paramName: string): number | undefined {
+  if (COUNTS.has(paramName)) return 0;
+  if (callName && NON_NEGATIVE[callName]?.includes(paramName)) return 0;
+  return undefined;
+}

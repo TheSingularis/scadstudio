@@ -102,7 +102,7 @@ test.describe('crash safety (crash report 2026-11-25)', () => {
           scad.app
             .evaluate(({ BrowserWindow }) =>
               BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(
-                `[...document.querySelectorAll('span')].some((s) => s.style.marginLeft === 'auto' && s.textContent === 'Rendered')`,
+                `document.querySelector('[data-testid=render-status]')?.textContent === 'Rendered'`,
               ),
             )
             .catch(() => false),

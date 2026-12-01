@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from 'react';
+import { Button } from './ui/Button';
 
 // M10a: what the viewport shows while a render runs (Jordan, 2026-11-26:
 // opening the gag trophy showed only a small "Rendering..." at the end of
@@ -74,58 +75,24 @@ export function RenderProgressOverlay({ progressRef, onCancel }: { progressRef: 
   if (!progress) return null;
   const label = progressLabel(progress);
   return (
-    <div
-      role="status"
-      aria-label="Render progress"
-      data-testid="render-progress"
-      style={{
-        position: 'absolute',
-        left: '50%',
-        bottom: 24,
-        transform: 'translateX(-50%)',
-        width: 'min(420px, calc(100% - 32px))',
-        background: 'rgba(24,26,30,0.92)',
-        color: '#e8e8e8',
-        border: '1px solid #3a3f47',
-        borderRadius: 6,
-        padding: '10px 12px',
-        font: '13px system-ui, sans-serif',
-        boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
-        zIndex: 5,
-        pointerEvents: 'auto',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <strong style={{ fontWeight: 600 }}>Rendering</strong>
-        <span data-testid="render-elapsed" style={{ fontVariantNumeric: 'tabular-nums', opacity: 0.8 }}>
+    <div role="status" aria-label="Render progress" data-testid="render-progress" className="vp-progress">
+      <div className="vp-progress__head">
+        <strong>Rendering</strong>
+        <span data-testid="render-elapsed" className="vp-progress__elapsed">
           {formatElapsed(now - progress.startedAt)}
         </span>
-        <button onClick={onCancel} style={{ marginLeft: 'auto' }} title="Stop this render. The model keeps showing the last finished render.">
+        <Button size="sm" onClick={onCancel} className="vp-progress__cancel" title="Stop this render. The model keeps showing the last finished render.">
           Cancel
-        </button>
+        </Button>
       </div>
-      <div
-        style={{ position: 'relative', height: 4, marginTop: 8, background: '#2c3036', borderRadius: 2, overflow: 'hidden' }}
-        aria-hidden
-      >
-        <div className="scadstudio-progress-bar" />
+      <div className="vp-progress__track" aria-hidden>
+        <div className="vp-progress__bar" />
       </div>
       {label && (
-        <div data-testid="render-stage" style={{ marginTop: 6, opacity: 0.75, fontSize: 12 }}>
+        <div data-testid="render-stage" className="vp-progress__stage">
           {label}
         </div>
       )}
-      <style>{`
-        .scadstudio-progress-bar {
-          position: absolute; top: 0; bottom: 0; width: 35%;
-          background: #4a90d9; border-radius: 2px;
-          animation: scadstudio-progress 1.4s ease-in-out infinite;
-        }
-        @keyframes scadstudio-progress {
-          0% { left: -35%; }
-          100% { left: 100%; }
-        }
-      `}</style>
     </div>
   );
 }

@@ -1,6 +1,17 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { Menu } from '@base-ui/react/menu';
 import type { ModuleVariables, VariableInfo } from '../variables';
+import { Button } from './ui/Button';
+import { ValueField } from './ui/ValueField';
+import { Select } from './ui/Select';
+import { Callout } from './ui/misc';
+import { CloseIcon, MoreIcon, PlusIcon } from './ui/icons';
 
+// M19a (PLAN.md "Design language and base UI", step 3): each row is
+// name · value field · usage count · ⋯ menu. The count expands to the
+// assignment's line and the lines that use it; the menu has Go to line,
+// Used on lines, Rename and Delete.
+//
 // M11: the variables sidebar (PLAN.md M11 decisions 1, 2 and 7). Lists the
 // file's top-level variables grouped by their Customizer tab, each with a
 // widget for its value (a Customizer slider or dropdown when the file
@@ -42,6 +53,19 @@ export interface VariablesPanelProps {
   onReveal: (start: number, end: number) => void;
   onOpenFile: (path: string) => void;
   onClose: () => void;
+  // M19a: what the value fields share with the rest of the app (name
+  // suggestions, known names, what a name comes to, scrub undo grouping).
+  valueProps?: VariableValueProps;
+}
+
+export interface VariableValueProps {
+  names?: readonly string[];
+  knownNames?: ReadonlySet<string> | null;
+  resolve?: (text: string) => string | null;
+  onStepVariable?: (name: string, delta: number) => void;
+  onGoToVariable?: (name: string) => void;
+  onScrubStart?: () => void;
+  onScrubEnd?: () => void;
 }
 
 const FILE_SCOPE: VariableScope = { kind: 'file' };
@@ -50,15 +74,13 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-function SectionTitle({ children, title }: { children: React.ReactNode; title?: string }) {
+function SectionTitle({ children, title }: { children: ReactNode; title?: string }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 4, textTransform: 'uppercase', fontSize: 10, letterSpacing: 1, opacity: 0.75, marginTop: 10, color: '#c8a96e' }} title={title}>
+    <div className="ui-section-head vars__section-head" title={title}>
       {children}
     </div>
   );
 }
-
-const row: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' };
 
 function commitOnEnter(e: React.KeyboardEvent<HTMLInputElement>) {
   if (e.key === 'Enter') e.currentTarget.blur();
@@ -68,63 +90,93 @@ function commitOnEnter(e: React.KeyboardEvent<HTMLInputElement>) {
   }
 }
 
-function ValueControl({ v, disabled, onCommit }: { v: VariableInfo; disabled: boolean; onCommit: (text: string) => void }) {
+function ValueControl({
+  v,
+  disabled,
+  onCommit,
+  valueProps,
+  fileScope,
+  onRename,
+}: {
+  v: VariableInfo;
+  disabled: boolean;
+  onCommit: (text: string) => void;
+  valueProps?: VariableValueProps;
+  fileScope: boolean;
+  // Set for the plain value field: its label is the variable's name, which
+  // scrubs the value when dragged and renames when clicked.
+  onRename?: () => void;
+}) {
   const label = `Variable ${v.name}`;
   const a = v.annotation;
   if (v.literal && v.shape === 'bool') {
-    return <input type="checkbox" aria-label={label} disabled={disabled} defaultChecked={v.valueText === 'true'} onChange={(e) => onCommit(e.target.checked ? 'true' : 'false')} />;
+    return <input type="checkbox" aria-label={label} disabled={disabled} checked={v.valueText === 'true'} onChange={(e) => onCommit(e.target.checked ? 'true' : 'false')} />;
   }
   if (v.literal && a?.kind === 'choice') {
     const isString = v.shape === 'string';
     const current = isString ? v.valueText.slice(1, -1) : v.valueText;
     return (
-      <select aria-label={label} disabled={disabled} defaultValue={current} onChange={(e) => onCommit(isString ? JSON.stringify(e.target.value) : e.target.value)}>
-        {!a.options.some((o) => o.value === current) && <option value={current}>{current}</option>}
-        {a.options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <Select
+        aria-label={label}
+        size="sm"
+        disabled={disabled}
+        value={current}
+        fallbackLabel={a.options.some((o) => o.value === current) ? undefined : current}
+        onChange={(next) => onCommit(isString ? JSON.stringify(next) : next)}
+        options={a.options.map((o) => ({ value: o.value, label: o.label }))}
+        width={120}
+      />
     );
   }
-  const text = (
-    <input
-      type="text"
+  // What the field shows at rest for this variable's own expression; any
+  // other text (while typing) goes to the app's resolver.
+  const resolve = (text: string) => {
+    if (text.trim() === v.valueText.trim() && v.display !== null) return v.display;
+    return valueProps?.resolve?.(text) ?? null;
+  };
+  return (
+    <ValueField
       aria-label={label}
-      disabled={disabled}
-      defaultValue={v.valueText}
-      size={Math.min(18, Math.max(5, v.valueText.length + 1))}
-      maxLength={a?.kind === 'maxLength' && v.shape === 'string' ? a.length + 2 : undefined}
-      onBlur={(e) => {
-        const next = e.target.value.trim();
-        if (next !== '' && next !== v.valueText) onCommit(next);
-      }}
-      onKeyDown={commitOnEnter}
-      style={{ fontFamily: 'monospace', fontSize: 12 }}
+      label={onRename ? v.name : undefined}
+      onLabelClick={onRename}
+      labelTitle={disabled ? undefined : `Click to rename ${v.name} (and every use of it)`}
+      className={onRename ? 'var-row__field' : undefined}
+      value={v.valueText}
+      readOnly={disabled}
+      onCommit={onCommit}
+      names={valueProps?.names}
+      // A module's locals can name its parameters, which the file-level list
+      // doesn't know: don't refuse names there.
+      knownNames={fileScope ? valueProps?.knownNames : null}
+      resolve={resolve}
+      onStepVariable={valueProps?.onStepVariable}
+      onGoToVariable={valueProps?.onGoToVariable}
+      onDetach={disabled ? undefined : onCommit}
+      onScrubStart={valueProps?.onScrubStart}
+      onScrubEnd={valueProps?.onScrubEnd}
     />
   );
-  if (v.literal && v.shape === 'number' && a?.kind === 'slider') {
-    return (
-      <>
-        <input
-          type="range"
-          aria-label={`${label} slider`}
-          disabled={disabled}
-          min={a.min}
-          max={a.max}
-          step={a.step ?? 'any'}
-          defaultValue={Number(v.valueText)}
-          style={{ width: 90 }}
-          // Commit on release only: every change re-renders every part.
-          onPointerUp={(e) => onCommit(e.currentTarget.value)}
-          onKeyUp={(e) => onCommit(e.currentTarget.value)}
-        />
-        {text}
-      </>
-    );
-  }
-  return text;
+}
+
+function Slider({ v, disabled, onCommit }: { v: VariableInfo; disabled: boolean; onCommit: (text: string) => void }) {
+  const a = v.annotation;
+  if (!(v.literal && v.shape === 'number' && a?.kind === 'slider')) return null;
+  return (
+    <input
+      type="range"
+      className="var-row__slider"
+      aria-label={`Variable ${v.name} slider`}
+      disabled={disabled}
+      min={a.min}
+      max={a.max}
+      step={a.step ?? 'any'}
+      key={v.valueText}
+      defaultValue={Number(v.valueText)}
+      // Commit on release only: every change re-renders every part.
+      onPointerUp={(e) => onCommit(e.currentTarget.value)}
+      onKeyUp={(e) => onCommit(e.currentTarget.value)}
+    />
+  );
 }
 
 interface RowOptions {
@@ -141,17 +193,24 @@ function VariableRow({ v, props, opts }: { v: VariableInfo; props: VariablesPane
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const usedIn = [...new Set(v.uses.map((u) => u.line + 1))];
+  // A checkbox or Customizer dropdown keeps a separate name button; every
+  // other value is a ValueField whose label is the name.
+  const namedField = !(v.literal && (v.shape === 'bool' || v.annotation?.kind === 'choice'));
+  const goToAssignment = () => (opts.file ? props.onOpenFile(opts.file) : props.onReveal(v.statementStart, v.statementEnd));
+  const lineLabel = opts.file ? `${baseName(opts.file)}:${v.line + 1}` : `Line ${v.line + 1}`;
+  const askDelete = () => (v.uses.length > 0 ? setConfirmDelete(true) : props.onDelete(v, false, opts.scope));
   return (
-    <div data-testid={`variable-${v.name}`} style={{ padding: '4px 0', borderBottom: '1px solid #2d2d2d' }}>
-      <div style={row}>
+    <div data-testid={`variable-${v.name}`} className="var-row">
+      <div className="var-row__main">
         {renaming ? (
           <input
             type="text"
+            className="var-row__rename"
             aria-label={`New name for ${v.name}`}
             autoFocus
             defaultValue={v.name}
-            size={Math.max(6, v.name.length + 2)}
             onBlur={(e) => {
               setRenaming(false);
               const next = e.target.value.trim();
@@ -159,96 +218,137 @@ function VariableRow({ v, props, opts }: { v: VariableInfo; props: VariablesPane
             }}
             onKeyDown={commitOnEnter}
           />
-        ) : (
-          <button
-            className="variable-name"
-            title={`Rename ${v.name} (and every use of it)`}
+        ) : namedField ? (
+          // M19a (Jordan, 2026-12-01): drag the name to scrub the value; a
+          // click still renames.
+          <ValueControl
+            v={v}
             disabled={readOnly}
-            onClick={() => setRenaming(true)}
-            style={{ fontFamily: 'monospace', fontWeight: 'bold', background: 'none', border: 'none', color: '#9cdcfe', padding: 0, cursor: 'text' }}
-          >
+            onCommit={(t) => props.onSetValue(v, t, opts.scope)}
+            valueProps={props.valueProps}
+            fileScope={opts.scope.kind === 'file'}
+            onRename={() => setRenaming(true)}
+          />
+        ) : (
+          <button className="var-row__name variable-name" title={readOnly ? v.name : `Rename ${v.name} (and every use of it)`} disabled={readOnly} onClick={() => setRenaming(true)}>
             {v.name}
           </button>
         )}
-        <span style={{ opacity: 0.6 }}>=</span>
-        <ValueControl key={v.valueText} v={v} disabled={readOnly} onCommit={(t) => props.onSetValue(v, t, opts.scope)} />
-        {!v.literal && v.display !== null && (
-          <span style={{ opacity: 0.7 }} title="What the expression comes to">
-            = {v.display}
+        {!namedField && (
+          <span className="var-row__value">
+            <ValueControl v={v} disabled={readOnly} onCommit={(t) => props.onSetValue(v, t, opts.scope)} valueProps={props.valueProps} fileScope={opts.scope.kind === 'file'} />
           </span>
         )}
+        <button
+          className="var-row__uses"
+          aria-expanded={expanded}
+          aria-label={`${v.name}: ${usedIn.length === 0 ? 'not used' : `used on ${usedIn.length} line${usedIn.length > 1 ? 's' : ''}`}`}
+          title={usedIn.length === 0 ? 'Not used. Show where it is assigned' : 'Show where it is assigned and used'}
+          onClick={() => setExpanded((x) => !x)}
+        >
+          {usedIn.length === 0 ? '0' : `×${usedIn.length}`}
+        </button>
+        <Menu.Root>
+          <Menu.Trigger className="ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm" aria-label={`More for ${v.name}`}>
+            <MoreIcon />
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Positioner className="ui-positioner" sideOffset={4} align="end">
+              <Menu.Popup className="ui-popup ui-menu">
+                <Menu.Item className="ui-menu__item" onClick={goToAssignment}>
+                  {opts.file ? `Open ${baseName(opts.file)}` : `Go to line ${v.line + 1}`}
+                </Menu.Item>
+                <Menu.Item className="ui-menu__item" onClick={() => setExpanded(true)} disabled={usedIn.length === 0}>
+                  {usedIn.length === 0 ? 'Not used' : `Used on line${usedIn.length > 1 ? 's' : ''} ${usedIn.join(', ')}`}
+                </Menu.Item>
+                {!readOnly && (
+                  <>
+                    <Menu.Separator className="ui-menu__separator" />
+                    <Menu.Item className="ui-menu__item" onClick={() => setRenaming(true)}>
+                      Rename
+                    </Menu.Item>
+                    <Menu.Item className="ui-menu__item ui-menu__item--danger" onClick={askDelete}>
+                      Delete
+                    </Menu.Item>
+                  </>
+                )}
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
       </div>
-      {v.description && <div style={{ opacity: 0.6, fontSize: 11 }}>{v.description}</div>}
-      {opts.note && <div style={{ color: '#e8a05a', fontSize: 11 }}>{opts.note}</div>}
-      <div style={{ ...row, fontSize: 11, opacity: 0.8 }}>
-        {opts.file ? (
-          <button onClick={() => props.onOpenFile(opts.file!)} title={`Open ${baseName(opts.file)} to edit this variable`} style={{ fontSize: 11 }}>
-            {baseName(opts.file)}:{v.line + 1}
-          </button>
-        ) : (
-          <button onClick={() => props.onReveal(v.statementStart, v.statementEnd)} title="Show the assignment in the editor" style={{ fontSize: 11 }}>
-            Line {v.line + 1}
-          </button>
-        )}
-        {usedIn.length > 0 ? (
-          <span>
-            used on line{usedIn.length > 1 ? 's' : ''}{' '}
-            {usedIn.map((line, i) => {
-              const use = v.uses.find((u) => u.line + 1 === line)!;
-              return (
-                <button key={line} style={{ fontSize: 11, marginLeft: i ? 2 : 0 }} onClick={() => props.onReveal(use.start, use.end)} title="Show this use in the editor">
-                  {line}
-                </button>
-              );
-            })}
-          </span>
-        ) : (
-          <span style={{ opacity: 0.6 }}>not used</span>
-        )}
-        {v.reassigned && <span style={{ color: '#e8a05a' }} title="OpenSCAD uses the last assignment of a name">assigned twice</span>}
-        {!readOnly && (
-          <button style={{ fontSize: 11, marginLeft: 'auto' }} title={`Delete ${v.name}`} onClick={() => (v.uses.length > 0 ? setConfirmDelete(true) : props.onDelete(v, false, opts.scope))}>
-            Delete
-          </button>
-        )}
-      </div>
-      {confirmDelete && (
-        <div role="alert" style={{ ...row, fontSize: 11, background: '#3a2a1a', padding: 4, borderRadius: 3, marginTop: 2 }}>
-          {v.name} is used in {v.uses.length} place{v.uses.length > 1 ? 's' : ''} (line{usedIn.length > 1 ? 's' : ''} {usedIn.join(', ')}).
-          <button
-            onClick={() => {
-              setConfirmDelete(false);
-              props.onDelete(v, true, opts.scope);
-            }}
-            title={`Replace each use with ${v.valueText}, then delete it`}
-          >
-            Inline its value and delete
-          </button>
-          <button onClick={() => setConfirmDelete(false)}>Cancel</button>
+      <Slider v={v} disabled={readOnly} onCommit={(t) => props.onSetValue(v, t, opts.scope)} />
+      {v.description && <div className="var-row__desc">{v.description}</div>}
+      {opts.note && <div className="var-row__warn">{opts.note}</div>}
+      {v.reassigned && (
+        <div className="var-row__warn" title="OpenSCAD uses the last assignment of a name">
+          Assigned twice
         </div>
       )}
-      {error && (
-        <div role="alert" style={{ color: '#e8a05a', fontSize: 11 }}>
-          {error}
+      {expanded && (
+        <div className="var-row__detail">
+          <Button variant="link" onClick={goToAssignment} title={opts.file ? `Open ${baseName(opts.file)} to edit this variable` : 'Show the assignment in the editor'}>
+            {lineLabel}
+          </Button>
+          {usedIn.length > 0 ? (
+            <span>
+              · used on line{usedIn.length > 1 ? 's' : ''}{' '}
+              {usedIn.map((line, i) => {
+                const use = v.uses.find((u) => u.line + 1 === line)!;
+                return (
+                  <span key={line}>
+                    {i > 0 && ', '}
+                    <Button variant="link" onClick={() => props.onReveal(use.start, use.end)} title="Show this use in the editor">
+                      {line}
+                    </Button>
+                  </span>
+                );
+              })}
+            </span>
+          ) : (
+            <span className="ui-faint">· not used</span>
+          )}
         </div>
+      )}
+      {confirmDelete && (
+        <Callout tone="warning" role="alert">
+          <span>
+            {v.name} is used in {v.uses.length} place{v.uses.length > 1 ? 's' : ''} (line{usedIn.length > 1 ? 's' : ''} {usedIn.join(', ')}).
+          </span>
+          <span className="var-row__confirm">
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setConfirmDelete(false);
+                props.onDelete(v, true, opts.scope);
+              }}
+              title={`Replace each use with ${v.valueText}, then delete it`}
+            >
+              Inline its value and delete
+            </Button>
+            <Button size="sm" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+          </span>
+        </Callout>
+      )}
+      {error && (
+        <Callout tone="error" role="alert">
+          {error}
+        </Callout>
       )}
     </div>
   );
 }
 
-function AddVariable({ props }: { props: VariablesPanelProps }) {
-  const [open, setOpen] = useState(false);
+function AddVariable({ props, open, setOpen }: { props: VariablesPanelProps; open: boolean; setOpen: (open: boolean) => void }) {
   const [error, setError] = useState<string | null>(null);
-  if (!open) {
-    return (
-      <button disabled={props.readOnly} onClick={() => setOpen(true)} title="Add a variable to the top of the file">
-        + Add
-      </button>
-    );
-  }
+  if (!open) return null;
   return (
     <form
-      style={{ ...row, marginTop: 4 }}
+      className="vars__add"
+      aria-label="Add variable"
       onSubmit={(e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
@@ -257,23 +357,30 @@ function AddVariable({ props }: { props: VariablesPanelProps }) {
         if (!err) setOpen(false);
       }}
     >
-      <input name="name" aria-label="New variable name" placeholder="name" size={8} autoFocus />
-      =
-      <input name="value" aria-label="New variable value" placeholder="0" size={6} />
-      <button type="submit">Add</button>
-      <button type="button" onClick={() => setOpen(false)}>
-        Cancel
-      </button>
+      <span className="vars__add-fields">
+        <input name="name" aria-label="New variable name" placeholder="name" autoFocus />
+        <span className="ui-faint">=</span>
+        <input name="value" aria-label="New variable value" placeholder="0" />
+      </span>
+      <span className="vars__add-actions">
+        <Button type="submit" variant="primary" size="sm">
+          Add
+        </Button>
+        <Button type="button" size="sm" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </span>
       {error && (
-        <div role="alert" style={{ color: '#e8a05a', fontSize: 11, width: '100%' }}>
+        <Callout tone="error" role="alert">
           {error}
-        </div>
+        </Callout>
       )}
     </form>
   );
 }
 
 export function VariablesPanel(props: VariablesPanelProps) {
+  const [adding, setAdding] = useState(false);
   const groups = new Map<string, VariableInfo[]>();
   for (const v of props.variables) {
     const list = groups.get(v.group) ?? [];
@@ -281,58 +388,52 @@ export function VariablesPanel(props: VariablesPanelProps) {
     groups.set(v.group, list);
   }
   return (
-    <aside
-      aria-label="Variables"
-      style={{ width: 280, flex: '0 0 auto', overflowY: 'auto', background: '#1b1b1b', color: '#ccc', fontSize: 12, padding: '6px 8px', borderRight: '1px solid #333' }}
-    >
-      <div style={{ ...row, justifyContent: 'space-between', marginBottom: 4 }}>
-        <strong>Variables</strong>
-        <span style={row}>
-          <AddVariable props={props} />
-          <button onClick={props.onClose} title="Hide the variables panel" aria-label="Hide variables">
-            ×
-          </button>
-        </span>
+    <aside aria-label="Variables" className="vars">
+      <div className="vars__head">
+        <span className="vars__title">Variables</span>
+        <Button size="sm" variant="ghost" icon={<PlusIcon />} disabled={props.readOnly} onClick={() => setAdding(true)} title="Add a variable to the top of the file">
+          Add
+        </Button>
+        <Button size="sm" variant="ghost" iconOnly icon={<CloseIcon />} onClick={props.onClose} title="Hide the variables panel" aria-label="Hide variables" />
       </div>
-      {(props.module || props.included.length > 0) && <SectionTitle>This file</SectionTitle>}
-      {props.variables.length === 0 && (
-        <div style={{ opacity: 0.6 }}>No variables yet. Add one, or use "Make variable" next to a number in the parameter panel.</div>
-      )}
-      {[...groups.entries()].map(([group, vars]) => (
-        <section key={group} aria-label={`${group} variables`}>
-          {(groups.size > 1 || group !== 'Parameters') && (
-            <div style={{ textTransform: 'uppercase', fontSize: 10, letterSpacing: 1, opacity: 0.6, marginTop: 6 }} title={group.toLowerCase() === 'hidden' ? 'Hidden from OpenSCAD’s Customizer' : 'A Customizer tab'}>
-              {group}
-            </div>
-          )}
-          {vars.map((v) => (
-            <VariableRow key={`${v.name}:${v.statementStart}`} v={v} props={props} opts={{ scope: FILE_SCOPE, locked: false }} />
-          ))}
-        </section>
-      ))}
-      {props.module && <ModuleScopeSection section={props.module} props={props} />}
-      {props.included.map((inc) => (
-        <section key={inc.path} aria-label={`Variables from ${baseName(inc.path)}`}>
-          <SectionTitle title={`Brought in by include <${inc.via}>: read-only here`}>
-            From {baseName(inc.path)}
-            <button style={{ fontSize: 10, textTransform: 'none', letterSpacing: 0, marginLeft: 'auto' }} onClick={() => props.onOpenFile(inc.path)}>
-              Open
-            </button>
-          </SectionTitle>
-          {inc.variables.length === 0 && <div style={{ opacity: 0.6 }}>No variables.</div>}
-          {inc.variables.map((v) => {
-            const line = inc.overridden.get(v.name);
-            return (
-              <VariableRow
-                key={`${v.name}:${v.statementStart}`}
-                v={v}
-                props={props}
-                opts={{ scope: FILE_SCOPE, locked: true, file: inc.path, note: line !== undefined ? `Assigned again in this file (line ${line + 1}); OpenSCAD uses the last assignment.` : null }}
-              />
-            );
-          })}
-        </section>
-      ))}
+      <div className="vars__body">
+        <AddVariable props={props} open={adding} setOpen={setAdding} />
+        {(props.module || props.included.length > 0) && <SectionTitle>This file</SectionTitle>}
+        {props.variables.length === 0 && <div className="vars__empty">No variables yet. Add one, or use ƒx next to a number in the Properties window.</div>}
+        {[...groups.entries()].map(([group, vars]) => (
+          <section key={group} aria-label={`${group} variables`}>
+            {(groups.size > 1 || group !== 'Parameters') && (
+              <SectionTitle title={group.toLowerCase() === 'hidden' ? 'Hidden from OpenSCAD’s Customizer' : 'A Customizer tab'}>{group}</SectionTitle>
+            )}
+            {vars.map((v) => (
+              <VariableRow key={`${v.name}:${v.statementStart}`} v={v} props={props} opts={{ scope: FILE_SCOPE, locked: false }} />
+            ))}
+          </section>
+        ))}
+        {props.module && <ModuleScopeSection section={props.module} props={props} />}
+        {props.included.map((inc) => (
+          <section key={inc.path} aria-label={`Variables from ${baseName(inc.path)}`}>
+            <SectionTitle title={`Brought in by include <${inc.via}>: read-only here`}>
+              <span className="vars__section-name">From {baseName(inc.path)}</span>
+              <Button variant="link" onClick={() => props.onOpenFile(inc.path)}>
+                Open
+              </Button>
+            </SectionTitle>
+            {inc.variables.length === 0 && <div className="vars__empty">No variables.</div>}
+            {inc.variables.map((v) => {
+              const line = inc.overridden.get(v.name);
+              return (
+                <VariableRow
+                  key={`${v.name}:${v.statementStart}`}
+                  v={v}
+                  props={props}
+                  opts={{ scope: FILE_SCOPE, locked: true, file: inc.path, note: line !== undefined ? `Assigned again in this file (line ${line + 1}); OpenSCAD uses the last assignment.` : null }}
+                />
+              );
+            })}
+          </section>
+        ))}
+      </div>
     </aside>
   );
 }
@@ -343,25 +444,22 @@ function ModuleScopeSection({ section, props }: { section: ModuleSection; props:
   return (
     <section aria-label={`Variables inside ${section.name}()`}>
       <SectionTitle title="Only this module sees these">
-        Inside {section.name}()
-        {section.file && <span style={{ textTransform: 'none', letterSpacing: 0, opacity: 0.8 }}>· {baseName(section.file)}</span>}
+        <span className="vars__section-name">
+          Inside {section.name}()
+          {section.file && <span className="ui-faint"> · {baseName(section.file)}</span>}
+        </span>
       </SectionTitle>
       {section.parameters.map((p) => (
-        <div key={`param:${p.name}`} data-testid={`parameter-${p.name}`} style={{ ...row, padding: '3px 0', borderBottom: '1px solid #2d2d2d' }} title="A parameter: each call sets it, so it is edited at the call">
-          <span style={{ fontFamily: 'monospace', fontWeight: 'bold', color: '#9cdcfe' }}>{p.name}</span>
-          {p.defaultText !== null && (
-            <>
-              <span style={{ opacity: 0.6 }}>=</span>
-              <span style={{ fontFamily: 'monospace' }}>{p.defaultText}</span>
-            </>
-          )}
-          <span style={{ opacity: 0.6, fontSize: 11, marginLeft: 'auto' }}>parameter{p.defaultText !== null ? ', default' : ''}</span>
+        <div key={`param:${p.name}`} data-testid={`parameter-${p.name}`} className="var-param" title="A parameter: each call sets it, so it is edited at the call">
+          <span className="var-param__name">{p.name}</span>
+          {p.defaultText !== null && <code className="var-param__default">{p.defaultText}</code>}
+          <span className="var-param__kind">parameter{p.defaultText !== null ? ', default' : ''}</span>
         </div>
       ))}
       {section.variables.map((v) => (
         <VariableRow key={`${v.name}:${v.statementStart}`} v={v} props={props} opts={{ scope, locked, file: section.file ?? undefined }} />
       ))}
-      {section.parameters.length === 0 && section.variables.length === 0 && <div style={{ opacity: 0.6 }}>No parameters or variables.</div>}
+      {section.parameters.length === 0 && section.variables.length === 0 && <div className="vars__empty">No parameters or variables.</div>}
     </section>
   );
 }

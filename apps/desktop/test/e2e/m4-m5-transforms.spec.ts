@@ -58,7 +58,7 @@ test.describe('M5 transforms, insertion and parameters', () => {
     for (const mode of ['Rotate', 'Scale', 'Move']) {
       await scad.button(mode).click();
       await scad.page.waitForTimeout(300);
-      await expect(scad.button(mode)).toHaveCSS('font-weight', '700');
+      await expect(scad.button(mode)).toHaveAttribute('aria-pressed', 'true');
       expect((await scad.axisHandle('x')).count, `${mode} gizmo X handle`).toBeGreaterThan(20);
     }
     await scad.button('Rotate').click();
@@ -94,9 +94,14 @@ test.describe('M5 transforms, insertion and parameters', () => {
   test('Color picker writes color() and Clear removes it', async ({ scad }) => {
     await scad.load(CENTERED_CUBE);
     await scad.clickViewport();
+    // M19a: the color field opens a popover with named swatches, a hex
+    // field and the system picker.
+    await scad.button('Color').click();
     await scad.rendersAfter(() => scad.page.locator('input[type=color]').fill('#ff0000'));
     expect(await scad.source()).toBe('color([1, 0, 0])\n    cube(10, center=true);\n');
-    await scad.rendersAfter(() => scad.button('Clear').click());
+    await scad.page.keyboard.press('Escape');
+    await scad.button('Color').click();
+    await scad.rendersAfter(() => scad.button('Clear color (use the default)').click());
     expect(await scad.source()).toBe('cube(10, center=true);\n');
   });
 
