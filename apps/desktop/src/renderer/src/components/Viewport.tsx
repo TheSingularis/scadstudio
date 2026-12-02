@@ -364,6 +364,10 @@ interface ViewportProps {
   // changes (they're drawn into WebGL, so CSS can't restyle them).
   theme?: string;
   stale?: boolean;
+  // M19b: right-click on a part (see NodeModel).
+  onPartContextMenu?: (index: number, x: number, y: number) => void;
+  // M19b: the view buttons under the nav cube (Reset View, Focus, shading).
+  viewTools?: ReactNode;
 }
 
 // M9: places a working set's nodes in their parent's frame. A plain group
@@ -412,6 +416,12 @@ function ContextModel({ mesh, shading }: { mesh: NodeMesh; shading: ShadingMode 
 
 type SelectionRole = 'none' | 'base' | 'operand';
 
+// M19b right-click: where the right button went down (shared by every part,
+// since the press and release can land on different meshes). A release
+// further than this from the press was a pan, not a click.
+let rightPress: { x: number; y: number } | null = null;
+const RIGHT_CLICK_SLOP_PX = 5;
+
 function NodeModel({
   mesh,
   role,
@@ -428,8 +438,12 @@ function NodeModel({
   hovered = false,
   onHover,
   stale = false,
+  onContextMenu,
 }: {
   mesh: NodeMesh;
+  // M19b: a right click (press and release without dragging, so a
+  // right-drag still pans) on this part, at that screen point.
+  onContextMenu?: (index: number, x: number, y: number) => void;
   cuttersFirst?: boolean;
   // M10a: the pointer is over this part (a light tint), and whether the
   // viewport shows an older render while a new one runs (grey tint).
@@ -570,6 +584,17 @@ function NodeModel({
           // metaKey covers Cmd on macOS, where ctrl-click is reserved for
           // the OS's own right-click emulation.
           onSelect(clickedIndex(e), e.shiftKey ? 'range' : e.ctrlKey || e.metaKey ? 'toggle' : 'replace');
+        }}
+        onPointerDown={(e: ThreeEvent<PointerEvent>) => {
+          if (e.nativeEvent.button === 2) rightPress = { x: e.nativeEvent.clientX, y: e.nativeEvent.clientY };
+        }}
+        onPointerUp={(e: ThreeEvent<PointerEvent>) => {
+          if (e.nativeEvent.button !== 2 || sketchActive || pickingFace || !onContextMenu) return;
+          const press = rightPress;
+          rightPress = null;
+          if (!press || Math.hypot(e.nativeEvent.clientX - press.x, e.nativeEvent.clientY - press.y) > RIGHT_CLICK_SLOP_PX) return;
+          e.stopPropagation();
+          onContextMenu(clickedIndex(e as unknown as ThreeEvent<MouseEvent>), e.nativeEvent.clientX, e.nativeEvent.clientY);
         }}
         onDoubleClick={(e: ThreeEvent<MouseEvent>) => {
           if (sketchActive || pickingFace || !onDrill) return;
@@ -1532,6 +1557,8 @@ export function Viewport({
   stale = false,
   shading = 'shaded',
   theme = 'graphite',
+  onPartContextMenu,
+  viewTools,
 }: ViewportProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const gridColors = useMemo(() => viewportColors(), [theme]);
@@ -1779,6 +1806,7 @@ export function Viewport({
                     hovered={hoveredIndex === mesh.index && activeSketchPlane === null}
                     onHover={setHoveredIndex}
                     stale={stale}
+                    onContextMenu={editable ? onPartContextMenu : undefined}
                   />
                 </FrameGroup>
               );
@@ -1919,6 +1947,7 @@ export function Viewport({
             {glyph}
           </button>
         ))}
+      {viewTools}
       {overlay}
     </div>
   );

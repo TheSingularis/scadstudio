@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import * as monaco from 'monaco-editor/editor/editor.api.js';
 import { registerScadLanguage } from '../scadLanguage';
 import type { SceneNode } from '../sceneGraph';
@@ -6,6 +6,23 @@ import { minimalReplacement } from '../textDiff';
 import { MONACO_THEME_IDS, monacoThemeData, type ThemeName } from '../theme';
 
 let languageRegistered = false;
+
+// M19b: what the Edit menu asks of the code editor.
+export interface EditorCommands {
+  undo(): void;
+  redo(): void;
+  find(): void;
+  hasFocus(): boolean;
+}
+
+// M19b: entries added to the code editor's own right-click menu (Monaco
+// draws it). `enabled` is read when the menu opens.
+export interface EditorContextAction {
+  id: string;
+  label: string;
+  run: () => void;
+  enabled?: () => boolean;
+}
 
 interface EditorProps {
   value: string;
@@ -34,6 +51,11 @@ interface EditorProps {
   // M19a: visual edits made while this is the same non-null number form one
   // undo step (scrubbing a value by its label).
   undoGroup?: number | null;
+  // M19b: filled with the editor's commands once it exists.
+  commandsRef?: MutableRefObject<EditorCommands | null>;
+  // M19b: the part actions in the code's right-click menu (read once, at
+  // creation; each `run` should go through a ref to stay current).
+  contextActions?: EditorContextAction[];
 }
 
 // Defines (or redefines, after a token change) and applies the Monaco theme
@@ -66,6 +88,8 @@ export function Editor({
   onCursorOffset,
   theme = 'graphite',
   undoGroup = null,
+  commandsRef,
+  contextActions = [],
 }: EditorProps) {
   const undoGroupRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -166,9 +190,43 @@ export function Editor({
       onSelectNodeRef.current(hit ? hit.index : null);
     });
 
+    if (commandsRef) {
+      commandsRef.current = {
+        undo: () => {
+          editor.focus();
+          editor.trigger('menu', 'undo', null);
+        },
+        redo: () => {
+          editor.focus();
+          editor.trigger('menu', 'redo', null);
+        },
+        find: () => {
+          editor.focus();
+          void editor.getAction('actions.find')?.run();
+        },
+        hasFocus: () => editor.hasTextFocus(),
+      };
+    }
+    // The part actions go first in the code's right-click menu. A right
+    // click moves the cursor (and so the selection) to the clicked part
+    // before the menu opens.
+    const actionSubs = contextActions.map((a, i) =>
+      editor.addAction({
+        id: `scadstudio.${a.id}`,
+        label: a.label,
+        contextMenuGroupId: '0_scadstudio',
+        contextMenuOrder: i,
+        run: () => {
+          if (!a.enabled || a.enabled()) a.run();
+        },
+      }),
+    );
+
     return () => {
       changeSub.dispose();
       cursorSub.dispose();
+      for (const sub of actionSubs) sub.dispose();
+      if (commandsRef) commandsRef.current = null;
       editor.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

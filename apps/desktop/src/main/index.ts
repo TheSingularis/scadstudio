@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, utilityProcess, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, utilityProcess, type IpcMainInvokeEvent } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -369,6 +369,19 @@ app.whenReady().then(() => {
     return { filePath, contents };
   });
 
+  // M19b: File > New. Same unsaved-changes question as Open, then an empty,
+  // untitled document.
+  ipcMain.handle('scad:newFile', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (documentDirty) {
+      const choice = await confirmDiscard(win, 'starting a new file');
+      if (choice === 'cancel') return null;
+      if (choice === 'save') return { saveFirst: true } as const;
+    }
+    currentDocumentPath = null;
+    return { filePath: null, contents: '' };
+  });
+
   // M9: "Open <library> to edit" from a view-only drilled-in library module.
   // Same unsaved-changes question as File > Open, then opens that exact file
   // (no dialog): the user already chose it by clicking the labeled action.
@@ -415,6 +428,36 @@ app.whenReady().then(() => {
   ipcMain.on('scad:closeAfterSave', (event) => {
     closeConfirmed = true;
     BrowserWindow.fromWebContents(event.sender)?.close();
+  });
+
+  // M19b: the in-window menu bar replaces Electron's default menu (which had
+  // none of the app's commands). Its few useful keys are handled by the
+  // renderer now: Ctrl+Q quits through File > Quit, Ctrl+Shift+I opens the
+  // developer tools through Help.
+  Menu.setApplicationMenu(null);
+  ipcMain.on('app:quit', (event) => BrowserWindow.fromWebContents(event.sender)?.close());
+  ipcMain.on('app:toggleDevTools', (event) => event.sender.toggleDevTools());
+  ipcMain.on('app:toggleFullScreen', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    win?.setFullScreen(!win.isFullScreen());
+  });
+  ipcMain.handle('app:info', () => ({
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    platform: `${process.platform} ${process.arch}`,
+  }));
+  // Help > Report an issue / Project page: only the project's own pages
+  // open in the browser.
+  ipcMain.on('app:openProjectPage', (_event, page: unknown) => {
+    const pages: Record<string, string> = {
+      home: 'https://github.com/TheSingularis/scadstudio',
+      issues: 'https://github.com/TheSingularis/scadstudio/issues/new/choose',
+      releases: 'https://github.com/TheSingularis/scadstudio/releases',
+    };
+    const url = typeof page === 'string' ? pages[page] : undefined;
+    if (url) void shell.openExternal(url);
   });
 
   // M19a: the saved theme decides the native theme and the window's first

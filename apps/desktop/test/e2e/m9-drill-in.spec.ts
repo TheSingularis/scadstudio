@@ -172,7 +172,7 @@ test.describe('M9 drill-in navigation', () => {
     const doc = join(tmpDir, 'main.scad');
     writeFileSync(doc, 'use <lib/parts.scad>\n\npeg(d=10);\ntranslate([20, 0, 0]) cube(4);\n');
     await scad.stubDialogs({ open: doc });
-    await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+    await scad.rendersAfter(() => scad.openFile());
     await expect(scad.page.getByRole('group', { name: 'Custom modules' }).getByRole('button', { name: 'peg' })).toBeVisible();
     await scad.clickEditorLine(3);
     await drillSelected(scad, 'peg() #1');
@@ -243,14 +243,14 @@ test.describe('M9 drill-in navigation', () => {
     await scad.clickEditorLine(1);
     await drillSelected(scad, 'Union #1');
 
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await scad.page.waitForTimeout(1200);
     await expect(breadcrumb(scad).locator('[aria-current="location"]')).toHaveText('Sketch');
     await escape(scad).catch(() => {}); // no render: nothing to wait for
-    await expect(scad.button('XY')).toBeVisible(); // left the sketch
+    await expect(scad.toolbar().getByRole('button', { name: 'Sketch', exact: true })).toBeVisible(); // left the sketch
     await expect(breadcrumb(scad)).toBeVisible(); // still drilled in
 
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await scad.page.waitForTimeout(1200);
     await scad.button('Rectangle').click();
     await scad.clickViewport(-60, -40);

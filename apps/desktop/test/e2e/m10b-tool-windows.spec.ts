@@ -106,16 +106,16 @@ test.describe('M10b floating tool windows', () => {
   test('one tool window at a time: a new tool replaces the open one; Esc and Cancel write nothing', async ({ scad }) => {
     await scad.load(PARTS);
     await scad.clickEditorLine(1);
-    await scad.button('Distance').click();
+    await scad.useTool('Distance');
     await expect(scad.toolWindow()).toHaveAttribute('aria-label', 'Distance tool');
     await expect(scad.propertiesWindow()).toBeHidden(); // steps aside for the tool
     await shot(scad, '2-distance-window');
-    await scad.button('Boolean').click();
+    await scad.useTool('Boolean');
     await expect(scad.toolWindow()).toHaveCount(1);
     await expect(scad.toolWindow()).toHaveAttribute('aria-label', 'Union tool');
     await scad.page.keyboard.press('Escape');
     await expect(scad.toolWindow()).toBeHidden();
-    await scad.button('Pattern').click();
+    await scad.useTool('Pattern');
     await expect(scad.toolWindow()).toHaveAttribute('aria-label', 'Pattern tool');
     await scad.toolWindow().getByRole('button', { name: 'Close window' }).click();
     await expect(scad.toolWindow()).toBeHidden();
@@ -144,16 +144,18 @@ test.describe('M10b floating tool windows', () => {
     await scad.applyTool();
     expect(await scad.source()).toBe('difference() {\n    cube(10, center=true);\n    cylinder(h=30, r=3, center=true, $fn=24);\n}\n');
     await shot(scad, '4-difference-applied');
-    await scad.button('Boolean').click();
+    await scad.useTool('Boolean');
     await expect(scad.toolWindow()).toHaveAttribute('aria-label', 'Difference tool');
   });
 
   test('Extrude window: Rotate with an angle, and Extrude is off for a selected 3D part', async ({ scad }) => {
     await scad.load('translate([10, 0, 0]) square([4, 8]);\ncube(3);\n');
     await scad.clickEditorLine(2);
-    await expect(scad.button('Extrude')).toBeDisabled();
+    // M19b: a 3D part gets the 3D tools; Extrude is for 2D profiles.
+    await expect(scad.toolbar().getByRole('button', { name: 'Extrude', exact: true })).toBeHidden();
+    await expect(scad.toolbar().getByRole('button', { name: 'Boolean', exact: true })).toBeVisible();
     await scad.clickEditorLine(1);
-    await expect(scad.button('Extrude')).toBeEnabled();
+    await expect(scad.toolbar().getByRole('button', { name: 'Extrude', exact: true })).toBeEnabled();
     await scad.startExtrude('Rotate');
     await expect(scad.page.getByTestId('slot-profile')).toContainText('square');
     await scad.page.getByLabel('Extrude angle').fill('270');
@@ -161,26 +163,32 @@ test.describe('M10b floating tool windows', () => {
     await shot(scad, '5-extrude-window');
     expect(await scad.applyTool()).toBe('Rendered');
     expect(await scad.source()).toBe('translate([10, 0, 0])\n    rotate_extrude(angle=270, $fn=48) {\n    square([4, 8]);\n}\ncube(3);\n');
-    // The result is 3D now, so Extrude turns off for it.
-    await expect(scad.button('Extrude')).toBeDisabled();
+    // The result is 3D now, so the toolbar shows the 3D tools for it.
+    await expect(scad.toolbar().getByRole('button', { name: 'Extrude', exact: true })).toBeHidden();
+    await expect(scad.toolbar().getByRole('group', { name: '3D part' })).toBeVisible();
   });
 
   test('the toolbar is one row at 1280 px, and the shading menu is in the top bar', async ({ scad }) => {
     await scad.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800));
     await scad.load(PARTS);
     await scad.page.waitForTimeout(300);
-    const tops = await scad.page.evaluate(() => {
-      const row = document.querySelector('[aria-label="Insert"]')?.parentElement;
-      return row ? [...row.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().top)) : [];
-    });
-    expect(tops.length).toBeGreaterThan(10);
-    expect(new Set(tops).size, `button rows: ${[...new Set(tops)].join(', ')}`).toBe(1);
-    await scad.clickEditorLine(1); // a selection no longer adds toolbar rows
-    const topsSelected = await scad.page.evaluate(() => {
-      const row = document.querySelector('[aria-label="Insert"]')?.parentElement;
-      return row ? [...row.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().top)) : [];
-    });
-    expect(new Set(topsSelected).size).toBe(1);
+    // M19b: one row of labeled tools, every control centered on it.
+    const centers = () =>
+      scad.page.evaluate(() => {
+        const row = document.querySelector('[role="toolbar"][aria-label="Tools"]');
+        return row
+          ? [...row.querySelectorAll('button, input')]
+              .filter((b) => b.getBoundingClientRect().height > 4)
+              .map((b) => Math.round(b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2))
+          : [];
+      });
+    const tops = await centers();
+    expect(tops.length).toBeGreaterThan(8);
+    expect(Math.max(...tops) - Math.min(...tops), `toolbar centers: ${tops.join(', ')}`).toBeLessThan(8);
+    await scad.clickEditorLine(1); // a selection adds its 3D tools to the same row
+    const topsSelected = await centers();
+    expect(topsSelected.length).toBeGreaterThan(tops.length);
+    expect(Math.max(...topsSelected) - Math.min(...topsSelected)).toBeLessThan(8);
     await shot(scad, '6-toolbar-1280');
     // Shading: in the top bar, not over the viewport.
     const shading = scad.page.getByLabel('Shading mode');
@@ -192,18 +200,10 @@ test.describe('M10b floating tool windows', () => {
     await scad.chooseOption(shading, 'Shaded');
     // Sketch mode: one row too (Insert and the part tools step aside, the
     // hint sits over the viewport).
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await scad.page.getByRole('group', { name: 'Sketch tools' }).getByRole('button', { name: 'Circle' }).click();
     await expect(scad.page.getByTestId('sketch-hint')).toContainText('click the center');
-    const sketchTops = await scad.page.evaluate(() => {
-      const row = document.querySelector('[aria-label="Sketch tools"]')?.closest('div');
-      // (Not the dropdowns' hidden form inputs, which take no space.)
-      return row
-        ? [...row.querySelectorAll('button, select, input')]
-            .filter((b) => b.getBoundingClientRect().height > 4)
-            .map((b) => Math.round(b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2))
-        : [];
-    });
+    const sketchTops = await centers();
     expect(sketchTops.length).toBeGreaterThan(8);
     expect(Math.max(...sketchTops) - Math.min(...sketchTops), `sketch row centers: ${sketchTops.join(', ')}`).toBeLessThan(8);
     await shot(scad, '8-sketch-toolbar-1280');
@@ -211,7 +211,7 @@ test.describe('M10b floating tool windows', () => {
 
   test('sketch grid snap is off by default and the choice is remembered', async ({ scad }) => {
     await scad.load('cube(1);\n');
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await expect(scad.page.getByText(/Sketching on XY plane/)).toBeVisible();
     const grid = scad.page.getByRole('checkbox', { name: 'Grid' });
     const points = scad.page.getByRole('checkbox', { name: 'Points/edges' });
@@ -222,7 +222,7 @@ test.describe('M10b floating tool windows', () => {
     await scad.button('Exit Sketch').click();
     await scad.page.reload();
     await expect.poll(() => scad.status(), { timeout: 90_000 }).toMatch(/^Rendered/);
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await expect(scad.page.getByRole('checkbox', { name: 'Grid' })).toBeChecked();
   });
 });

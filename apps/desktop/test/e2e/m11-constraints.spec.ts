@@ -20,11 +20,12 @@ const TWO_PARTS = 'cube([30, 20, 10]);\n\ntranslate([60, 5, 0]) sphere(r = 8, $f
 test.describe('M11 directional constraints', () => {
   test('Distance with follow: locked together, the sphere keeps its gap when the cube grows or either part is dragged', async ({ scad }) => {
     await scad.load(TWO_PARTS);
-    await scad.button('Distance').click();
+    await scad.useTool('Distance');
     const panel = scad.page.getByRole('dialog', { name: 'Distance tool' });
     await expect(panel).toBeVisible();
     // Distance and Align are marked experimental until the solver redoes them.
-    await expect(scad.page.getByTestId('constrain-experimental')).toBeVisible();
+    // (M19b: the toolbar's badge sits with the 3D part tools, shown when a
+    // 3D part is selected; m19b-menus-toolbar.spec.ts checks it.)
     await expect(panel.getByTestId('tool-experimental')).toHaveText(/^experimental$/i);
     // Nothing selected: the Move slot is waiting for a click.
     await expect(panel.getByTestId('slot-move')).toHaveAttribute('aria-pressed', 'true');
@@ -96,7 +97,7 @@ test.describe('M11 directional constraints', () => {
 
   test('Align centers, and Position accepts an expression or a number', async ({ scad }) => {
     await scad.load('w = 30;\n\ntranslate([0, 10, 0]) cube([w, 20, 10], center = true);\n\ntranslate([60, 0, 0]) cylinder(h = 5, r = 4);\n');
-    await scad.button('Align').click();
+    await scad.useTool('Align');
     const panel = scad.page.getByRole('dialog', { name: 'Align tool' });
     await panel.getByTestId('slot-move').click();
     await scad.clickEditorLine(5);
@@ -126,7 +127,7 @@ test.describe('M11 directional constraints', () => {
   test('Pattern: a linear row, then the count edited from its panel', async ({ scad }) => {
     await scad.load('translate([0, 0, 0]) cube([10, 4, 4]);\n');
     await scad.clickEditorLine(1);
-    await scad.button('Pattern').click();
+    await scad.useTool('Pattern');
     const panel = scad.page.getByRole('dialog', { name: 'Pattern tool' });
     await expect(panel.getByTestId('slot-part')).toContainText('cube');
     // Default pitch: the part's width plus 5.
@@ -203,7 +204,7 @@ test.describe('M11 directional constraints', () => {
     const doc = join(dir, 'box.scad');
     writeFileSync(doc, 'include <sizes.scad>\n\nside = 20;\n\nmodule box(h = 5) {\n    inner = side - 2 * wall;\n    lid = 1;\n    difference() { cube([side, side, h]); translate([wall, wall, lid]) cube([inner, inner, h]); }\n}\n\nbox();\n');
     await scad.stubDialogs({ open: doc });
-    await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+    await scad.rendersAfter(() => scad.openFile());
     const vars = scad.page.getByRole('complementary', { name: 'Variables' });
     // The included file's variables, read-only, with the override called out.
     const included = vars.getByRole('region', { name: 'Variables from sizes.scad' });

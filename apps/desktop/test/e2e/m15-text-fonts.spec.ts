@@ -100,7 +100,7 @@ test.describe('M15 text and fonts', () => {
     const docPath = join(tmpDir, 'label.scad');
     writeFileSync(docPath, 'use <label-font.ttf>\ntext("Hi", size=10, font="Source Code Pro");\n');
     await scad.stubDialogs({ open: docPath });
-    const status = await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+    const status = await scad.rendersAfter(() => scad.openFile());
     expect(status).toBe('Rendered');
     await scad.clickEditorLine(2);
     expect(await scad.selectedCall()).toBe('text');
@@ -126,7 +126,7 @@ test.describe('M15 text and fonts', () => {
 
   test('sketch mode: the Text tool places text where you click, on the sketch plane', async ({ scad }) => {
     await scad.load('cube([1, 1, 1]);\n');
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await expect(scad.page.getByText(/Sketching on XY plane/)).toBeVisible();
     await scad.page.waitForTimeout(1500); // camera animates onto the plane
     await scad.page.getByRole('group', { name: 'Sketch tools' }).getByRole('button', { name: 'Text' }).click();
