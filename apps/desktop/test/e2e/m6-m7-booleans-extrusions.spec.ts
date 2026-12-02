@@ -133,12 +133,17 @@ test.describe('M7 extrusions', () => {
 
   test(audit('L2', 'Extrude on a 3D shape does not silently produce an empty render'), async ({ scad }) => {
     // M10b: Extrude is off while a 3D part is selected, and says why.
+    // M19b: the toolbar leaves it out for a 3D part (its 3D tools show
+    // instead); Insert > Extrude… stays listed, off, with the reason.
     await scad.load('cube(5, center=true);\nsquare([4, 4]);\n');
     await scad.clickEditorLine(1);
-    await expect(scad.button('Extrude')).toBeDisabled();
-    await expect(scad.button('Extrude')).toHaveAttribute('title', /selected part is 3D/);
+    await expect(scad.toolbar().getByRole('button', { name: 'Extrude', exact: true })).toBeHidden();
+    const item = await scad.menuItem('Insert', 'Extrude…');
+    await expect(item).toHaveAttribute('aria-disabled', 'true');
+    await expect(item).toHaveAttribute('title', /selected part is 3D/);
+    await scad.page.keyboard.press('Escape');
     await scad.clickEditorLine(2);
-    await expect(scad.button('Extrude')).toBeEnabled();
+    await expect(scad.toolbar().getByRole('button', { name: 'Extrude', exact: true })).toBeEnabled();
     // A 3D part picked into the Profile slot is refused, with the reason.
     await scad.clickViewport(-300, 300);
     await scad.startExtrude('Linear');

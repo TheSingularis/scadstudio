@@ -70,7 +70,7 @@ test.describe('M8 custom module toolbar', () => {
     const doc = join(tmpDir, 'main.scad');
     writeFileSync(doc, 'use <lib/parts.scad>\n\ncube(2);\n');
     await scad.stubDialogs({ open: doc });
-    await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+    await scad.rendersAfter(() => scad.openFile());
     await scad.resetView();
 
     await expect(custom(scad).getByRole('button', { name: 'peg' })).toBeVisible();
@@ -125,7 +125,7 @@ test.describe('M8 custom module toolbar', () => {
     const doc = join(tmpDir, 'main.scad');
     writeFileSync(doc, 'use <many.scad>\ncube(1);\n');
     await scad.stubDialogs({ open: doc });
-    await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+    await scad.rendersAfter(() => scad.openFile());
     const filter = scad.page.getByLabel('Filter custom modules');
     await expect(filter).toBeVisible();
     await expect(custom(scad).getByRole('button')).toHaveCount(12);

@@ -44,6 +44,60 @@ export class ScadApp {
     return this.page.getByRole('button', { name, exact: typeof name === 'string' });
   }
 
+  /** M19b: a menu row (menuitem, menuitemradio or menuitemcheckbox) by its name, in the open menus. */
+  menuRow(name: string): Locator {
+    const page = this.page;
+    return page
+      .getByRole('menuitem', { name, exact: true })
+      .or(page.getByRole('menuitemradio', { name, exact: true }))
+      .or(page.getByRole('menuitemcheckbox', { name, exact: true }))
+      .last();
+  }
+
+  /**
+   * M19b: open `menu` in the menu bar and walk `path` (submenus, then the
+   * row), returning the last row without clicking it.
+   */
+  async menuItem(menu: string, ...path: string[]): Promise<Locator> {
+    await this.page.getByRole('menubar').getByRole('menuitem', { name: menu, exact: true }).click();
+    for (const name of path.slice(0, -1)) await this.menuRow(name).hover();
+    const row = this.menuRow(path[path.length - 1]);
+    await expect(row).toBeVisible();
+    return row;
+  }
+
+  /** M19b: choose File > Open… (or any row) from the menu bar. */
+  async menu(menu: string, ...path: string[]): Promise<void> {
+    await (await this.menuItem(menu, ...path)).click();
+  }
+
+  /** M19b: File > Open… (stub the dialog first with stubDialogs). */
+  async openFile(): Promise<void> {
+    await this.menu('File', 'Open…');
+  }
+
+  /** M19b: the labeled toolbar. */
+  toolbar(): Locator {
+    return this.page.getByRole('toolbar', { name: 'Tools' });
+  }
+
+  /** M19b: start a sketch on a global plane from the toolbar's Sketch dropdown. */
+  async sketchOn(plane: 'XY' | 'XZ' | 'YZ'): Promise<void> {
+    await this.toolbar().getByRole('button', { name: 'Sketch', exact: true }).click();
+    await this.menuRow(`${plane} plane`).click();
+  }
+
+  /**
+   * M19b: start a tool window. From the toolbar when the selection shows it
+   * there (the 2D/3D group), otherwise from its menu (Insert, or Edit for
+   * Distance and Align).
+   */
+  async useTool(name: 'Extrude' | 'Revolve' | 'Boolean' | 'Pattern' | 'Distance' | 'Align'): Promise<void> {
+    const button = this.toolbar().getByRole('button', { name, exact: true });
+    if (await button.isVisible()) return button.click();
+    await this.menu(name === 'Distance' || name === 'Align' ? 'Edit' : 'Insert', `${name}…`);
+  }
+
   /** M19a: pick an option from a themed dropdown (Select / SearchSelect) by its label. */
   async chooseOption(trigger: Locator, option: string): Promise<void> {
     await trigger.click();
@@ -177,13 +231,13 @@ export class ScadApp {
 
   /** M10b: open the Boolean window on `op` (the toolbar button opens on the last one used). */
   async startBoolean(op: 'Union' | 'Difference' | 'Intersection'): Promise<void> {
-    await this.button('Boolean').click();
+    await this.useTool('Boolean');
     await this.toolWindow().getByRole('group', { name: 'Boolean operation' }).getByRole('button', { name: op, exact: true }).click();
   }
 
   /** M10b: open the Extrude window on Linear or Rotate. */
   async startExtrude(kind: 'Linear' | 'Rotate' = 'Linear'): Promise<void> {
-    await this.button('Extrude').click();
+    await this.useTool(kind === 'Rotate' ? 'Revolve' : 'Extrude');
     await this.toolWindow().getByRole('group', { name: 'Extrude kind' }).getByRole('button', { name: kind, exact: true }).click();
   }
 

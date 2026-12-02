@@ -130,7 +130,7 @@ translate([0, 16, 0]) difference() { color("goldenrod") cube(10); color("red") t
     const before = decodePng(await scad.viewportShot());
 
     // Exit Sketch with nothing drawn: back to the same view.
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await expect(scad.page.getByText(/Sketching on XY plane/)).toBeVisible();
     await scad.page.waitForTimeout(1500);
     await scad.button('Exit Sketch').click();
@@ -144,7 +144,7 @@ translate([0, 16, 0]) difference() { color("goldenrod") cube(10); color("red") t
     expect(differ, 'pixels that changed after Exit Sketch').toBeLessThan(before.data.length / 4 / 100);
 
     // Text placed off to one side: once rendered, the view centers on it.
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await scad.page.waitForTimeout(1500);
     await scad.page.getByRole('group', { name: 'Sketch tools' }).getByRole('button', { name: 'Text' }).click();
     expect(await scad.rendersAfter(() => scad.clickViewport(-180, 120))).toBe('Rendered');
@@ -262,7 +262,7 @@ translate([0, 16, 0]) difference() { color("goldenrod") cube(10); color("red") t
     await scad.app.evaluate(({ dialog }) => {
       dialog.showMessageBox = (async () => ({ response: 1, checkboxChecked: false })) as typeof dialog.showMessageBox;
     });
-    await scad.button('Open .scad file...').click();
+    await scad.openFile();
     await expect(scad.page.getByText('gag_trophy1.scad')).toBeVisible();
     // The cube is gone right away, not shown under the trophy's name.
     await expect.poll(() => countPixels(scad, isBlue, OVERLAY_ROWS), { timeout: 3000 }).toBeLessThan(300);
@@ -271,7 +271,7 @@ translate([0, 16, 0]) difference() { color("goldenrod") cube(10); color("red") t
     // Opening the next file doesn't wait for the trophy to finish.
     const t0 = Date.now();
     await scad.stubDialogs({ open: join(DESKTOP_DIR, 'test/fixtures/rack_mount_single_keystone.scad') });
-    await scad.button('Open .scad file...').click();
+    await scad.openFile();
     await expect.poll(() => scad.status(), { timeout: 60_000 }).toMatch(/^Rendered/);
     expect(Date.now() - t0).toBeLessThan(15_000);
     await expect(scad.page.getByText('rack_mount_single_keystone.scad')).toBeVisible();

@@ -17,7 +17,7 @@ function polygonPoints(src: string): number[][] {
 }
 
 async function drawTriangleOnXY(scad: ScadApp, { gridOnly = false } = {}) {
-  await scad.button('XY').click();
+  await scad.sketchOn('XY');
   await expect(scad.page.getByText(/Sketching on XY plane/)).toBeVisible();
   await scad.page.waitForTimeout(1500); // camera animates onto the plane
   await scad.setGridSnap(true); // M10b: off by default
@@ -55,13 +55,13 @@ test.describe('M7.5 sketch mode', () => {
     await expect(scad.page.getByTestId('sketch-hint')).toContainText(/ 2 points\)/);
     await expect(scad.button('Finish Sketch')).toBeDisabled();
     await scad.button('Exit Sketch').click();
-    await expect(scad.button('XY')).toBeVisible();
+    await expect(scad.toolbar().getByRole('button', { name: 'Sketch', exact: true })).toBeVisible();
     expect(await scad.source()).toBe('cube(1);\n');
   });
 
   test('holding Alt places a point without snapping', async ({ scad }) => {
     await scad.load('cube(1);\n');
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await scad.page.waitForTimeout(1500);
     await scad.clickViewport(-83, 61, ['Alt']);
     await scad.clickViewport(77, 59, ['Alt']);
@@ -103,8 +103,8 @@ test.describe('M7.5 sketch mode', () => {
   });
 
   test('XZ and YZ planes enter sketch mode on their own plane', async ({ scad }) => {
-    for (const plane of ['XZ', 'YZ']) {
-      await scad.button(plane).click();
+    for (const plane of ['XZ', 'YZ'] as const) {
+      await scad.sketchOn(plane);
       await expect(scad.page.getByText(`Sketching on ${plane} plane`)).toBeVisible();
       await scad.button('Exit Sketch').click();
     }

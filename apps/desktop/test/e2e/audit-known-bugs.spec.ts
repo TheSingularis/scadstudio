@@ -62,7 +62,7 @@ test(audit('H4', 'opening a file with use <lib.scad> renders the library geometr
   writeFileSync(file, 'use <lib.scad>\ninclude <libs/plate.scad>\npeg(5);\nplate();\n');
   await answerUnsavedPrompts(scad, 1);
   await scad.stubDialogs({ open: file });
-  const status = await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+  const status = await scad.rendersAfter(() => scad.openFile());
   expect(await scad.source()).toContain('use <lib.scad>');
   expect(status).toMatch(/^Rendered$/);
 });

@@ -75,7 +75,7 @@ test.describe('module-heavy files (rack mount fixture)', () => {
     // status, so it renders in full.
     await scad.setQuickPreview('off');
     await scad.stubDialogs({ open: FIXTURE });
-    await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+    await scad.rendersAfter(() => scad.openFile());
     expect(await scad.status()).toBe('Rendered');
     // The camera fits the opened part once it has rendered (it used to fit
     // the previous document and open inside this 254 mm part).
@@ -101,7 +101,7 @@ test.describe('module-heavy files (rack mount fixture)', () => {
 
   test('each sub-module call inside the difference is its own highlighted node, with Go to definition', async ({ scad }) => {
     await scad.stubDialogs({ open: FIXTURE });
-    await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+    await scad.rendersAfter(() => scad.openFile());
     await scad.rendersAfter(() => scad.button('Show parts of switch_mount() ▸▸').click());
 
     await clickEditorText(scad, 'difference() {');

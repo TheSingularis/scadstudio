@@ -50,7 +50,7 @@ async function zoom(scad: ScadApp, deltaY: number, steps: number) {
 test.describe('Sketch dots keep their screen size', () => {
   test('the snap marker is the same size in pixels zoomed out, at the default view and zoomed far in', async ({ scad }) => {
     await scad.load('cube(1);\n');
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await expect(scad.page.getByText(/Sketching on XY plane/)).toBeVisible();
     await scad.page.waitForTimeout(1500); // camera animates onto the plane
     const v = await scad.viewport();
@@ -82,7 +82,7 @@ test.describe('Sketch dots keep their screen size', () => {
 
   test('a point placed while zoomed far in lands where clicked, beside a point the old fixed-size dot would have covered', async ({ scad }) => {
     await scad.load('cube(1);\n');
-    await scad.button('XY').click();
+    await scad.sketchOn('XY');
     await expect(scad.page.getByText(/Sketching on XY plane/)).toBeVisible();
     await scad.page.waitForTimeout(1500);
     await zoom(scad, -400, 14);

@@ -61,6 +61,15 @@ export interface MeshResult {
   detailFactor: number;
 }
 
+// M19b: Help > About.
+export interface AppInfo {
+  version: string;
+  electron: string;
+  chrome: string;
+  node: string;
+  platform: string;
+}
+
 const api = {
   // Binary STL with a per-face color trailer (src/main/offMesh.ts).
   renderScad: (source: string): Promise<Uint8Array> => ipcRenderer.invoke('scad:render', source),
@@ -94,6 +103,14 @@ const api = {
     ipcRenderer.on('modules:changed', listener);
     return () => ipcRenderer.removeListener('modules:changed', listener);
   },
+  // M19b: File > New (asks about unsaved changes first, like openFile).
+  newFile: (): Promise<{ filePath: null; contents: string } | OpenFileSaveFirst | null> => ipcRenderer.invoke('scad:newFile'),
+  // M19b menu commands the main process carries out.
+  quit: (): void => ipcRenderer.send('app:quit'),
+  toggleDevTools: (): void => ipcRenderer.send('app:toggleDevTools'),
+  toggleFullScreen: (): void => ipcRenderer.send('app:toggleFullScreen'),
+  appInfo: (): Promise<AppInfo> => ipcRenderer.invoke('app:info'),
+  openProjectPage: (page: 'home' | 'issues' | 'releases'): void => ipcRenderer.send('app:openProjectPage', page),
   // The window is closing with unsaved changes and the user chose Save.
   onSaveAndClose: (callback: () => void): (() => void) => {
     const listener = () => callback();

@@ -33,6 +33,8 @@ const ALLOWED: Record<string, string[]> = {
   'components/NavCube.tsx': ['#8fbbe8'],
   // A part with no color() draws in the default mesh blue (Viewport.tsx).
   'App.tsx': ['#4a90d9'],
+  // M19b: the app's mark in the top bar (brand Part amber and Ghost blue).
+  'icons/cad.tsx': ['#e8a33d', '#4a90d9'],
 };
 
 const LITERAL = /(?<![&\w])#[0-9a-fA-F]{3,8}\b|\brgba?\(/g;

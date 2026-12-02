@@ -24,7 +24,7 @@ test.describe('crash safety (crash report 2026-11-25)', () => {
     // would otherwise make it take seconds).
     await scad.setQuickPreview('off');
     await scad.stubDialogs({ open: FIXTURE });
-    await scad.button('Open .scad file...').click();
+    await scad.openFile();
     await expect.poll(() => scad.status()).toBe('Rendering...');
     await expect(scad.page.getByText('gag_trophy1.scad')).toBeVisible();
 

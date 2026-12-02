@@ -16,10 +16,12 @@ test.describe('M1 static viewer', () => {
   test('opens a .scad file from the Open dialog', async ({ scad }) => {
     const file = join(SPIKE_FIXTURES_DIR, 'basics.scad');
     await scad.stubDialogs({ open: file });
-    const status = await scad.rendersAfter(() => scad.button('Open .scad file...').click());
+    const status = await scad.rendersAfter(() => scad.openFile());
     expect(status).toBe('Rendered');
     expect(await scad.source()).toBe(readFileSync(file, 'utf8'));
-    await expect(scad.page.getByText(file)).toBeVisible();
+    // M19b: the top bar names the file; its tooltip has the full path.
+    await expect(scad.page.getByTestId('file-name')).toHaveText('basics.scad');
+    await expect(scad.page.getByTestId('file-name')).toHaveAttribute('title', file);
   });
 
   test('orbiting the camera changes the view', async ({ scad }) => {

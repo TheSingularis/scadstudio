@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Tree } from 'web-tree-sitter';
-import { Editor } from './components/Editor';
+import { Editor, type EditorCommands, type EditorContextAction } from './components/Editor';
+import { Toolbar, labelWidth, type ToolGroup, type ToolItem } from './components/Toolbar';
+import { AppMenubar, MenuButton, PointMenu, tidyEntries, type MenuEntry, type TopMenu } from './components/ui/Menu';
+import { AboutDialog, ShortcutsDialog } from './components/HelpDialogs';
+import { contextTools, deleteStatements, parseRecent, pushRecent, selectionKind, type ContextToolId } from './toolbarLayout';
+import { MENU_ACCESS_KEYS, SHORTCUTS, isTypingTarget } from './shortcuts';
+import * as Cad from './icons/cad';
+import { Bug, FilePlus, FolderOpen, Keyboard, Info, Moon, Redo2, Save, Settings as SettingsGlyph, Sun, TextSearch, Trash2, Undo2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   Viewport,
@@ -99,7 +106,7 @@ import { add, constant, format as formatLin, fromTerm, sub, term, value as linVa
 import { gizmoAxes } from './gizmoLocks';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { documentScope, formatValue, tryEvaluate } from './scadExpr';
-import { useAppliedTheme } from './theme';
+import { THEME_CHOICES, useAppliedTheme, type ThemeSetting } from './theme';
 import { stepNumberText } from './valueField';
 import { Button } from './components/ui/Button';
 import { ToggleGroup } from './components/ui/ToggleGroup';
@@ -193,6 +200,16 @@ function sketchToolHint(tool: SketchTool, anchors: number, openPoints: number): 
     case 'edit':
       return 'click near an edge to add a point, double-click a point to delete it (Shift: its whole loop)';
   }
+}
+
+// M19b Delete: a statement can go when it sits in a file's top level or in
+// a { } block. A brace-less child (`difference() cube(2);`, an if's single
+// statement) would leave broken code behind.
+function isDeletableStatement(root: Tree['rootNode'], node: SceneNode): boolean {
+  let n: Tree['rootNode'] | null = root.descendantForIndex(node.startIndex, Math.max(node.startIndex, node.endIndex - 1));
+  while (n && !(n.startIndex === node.startIndex && n.endIndex === node.endIndex && n.type === 'statement')) n = n.parent;
+  const parent = n?.parent?.type;
+  return parent === 'block' || parent === 'source_file';
 }
 
 function sketchPlaneLabel(kind: SketchPlaneKind, editing: boolean): string {
@@ -1115,7 +1132,7 @@ export function App() {
     [],
   );
 
-  const openWith = useCallback(async (open: () => ReturnType<Window['scadstudio']['openFile']>) => {
+  const openWith = useCallback(async (open: () => Promise<{ filePath: string | null; contents: string } | { saveFirst: true } | null>) => {
     let result = await open();
     if (result && 'saveFirst' in result) {
       if (!(await handleSave(false))) return;
@@ -1146,6 +1163,43 @@ export function App() {
   }, [runRender, handleSave, setSource]);
 
   const handleOpen = useCallback(() => openWith(() => window.scadstudio.openFile()), [openWith]);
+  // M19b: File > New, an empty untitled document.
+  const handleNew = useCallback(() => openWith(() => window.scadstudio.newFile()), [openWith]);
+  // M19b: File > Open Recent, newest first (this machine only).
+  const [recentFiles, setRecentFiles] = useState<string[]>(() => {
+    try {
+      return parseRecent(localStorage.getItem('scadstudio.recent'));
+    } catch {
+      return [];
+    }
+  });
+  const storeRecent = useCallback((update: (list: string[]) => string[]) => {
+    setRecentFiles((list) => {
+      const next = update(list);
+      try {
+        localStorage.setItem('scadstudio.recent', JSON.stringify(next));
+      } catch {
+        // Storage unavailable: the list lasts for this session.
+      }
+      return next;
+    });
+  }, []);
+  // Every file shown (opened, or saved under a new name) goes to the top.
+  useEffect(() => {
+    if (filePath) storeRecent((list) => pushRecent(list, filePath));
+  }, [filePath, storeRecent]);
+  const handleOpenRecent = useCallback(
+    (path: string) =>
+      openWith(() => window.scadstudio.openPath(path)).catch(() => {
+        storeRecent((list) => list.filter((p) => p !== path));
+        setStatus(`Could not open ${path} (moved or deleted?)`);
+      }),
+    [openWith, storeRecent],
+  );
+  // M19b: File > Reload from disk.
+  const handleReload = useCallback(() => {
+    if (filePathRef.current) void handleOpenRecent(filePathRef.current);
+  }, [handleOpenRecent]);
   // M9: the explicit, labeled way to edit a library module (it is view-only
   // when drilled into from a document that uses it).
   const handleOpenLibrary = useCallback((path: string) => openWith(() => window.scadstudio.openPath(path)), [openWith]);
@@ -2836,42 +2890,507 @@ export function App() {
       </FloatingWindow>
     ) : null;
 
+  // ---- M19b: menus, the labeled toolbar, right-click ----------------------
+  const editorCommandsRef = useRef<EditorCommands | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+
+  // Delete (Edit menu, Del, right-click): the selected statements go, with
+  // their lines. Only statements in a file's top level or inside { } can
+  // go; a brace-less child (`difference() cube(2);`) would leave broken code.
+  const deletable = useMemo(() => {
+    if (!tree || readOnly || selectedIndices.length === 0 || sketching) return null;
+    const nodes: SceneNode[] = [];
+    for (const i of selectedIndices) {
+      const node = sceneNodes.find((n) => n.index === i);
+      if (!node || !isDeletableStatement(tree.rootNode, node)) return null;
+      nodes.push(node);
+    }
+    return nodes;
+  }, [tree, readOnly, selectedIndices, sceneNodes, sketching]);
+  const handleDeleteSelected = useCallback(() => {
+    const t = treeRef.current;
+    // The offsets are the last parse's: only valid while the text is that.
+    if (!deletable || !t || t.rootNode.text !== sourceRef.current) return;
+    setSelectedIndices([]);
+    commitEdit(deleteStatements(sourceRef.current, deletable.map((n) => ({ start: n.startIndex, end: n.endIndex }))));
+  }, [deletable, commitEdit]);
+  const handleSelectAll = useCallback(() => {
+    if (tool || sketching) return;
+    selectionAnchor.current = null;
+    setSelectedIndices(nodeMeshesRef.current.map((m) => m.index));
+  }, [tool, sketching]);
+
+  // Edit > Undo / Redo: the code editor's history holds visual and typed
+  // edits alike. In a sketch, Undo takes back the last sketch step.
+  const handleUndo = useCallback(() => {
+    if (sketching) handleUndoSketch();
+    else editorCommandsRef.current?.undo();
+  }, [sketching, handleUndoSketch]);
+  const handleRedo = useCallback(() => editorCommandsRef.current?.redo(), []);
+
+  const startSketchOn = useCallback(
+    (plane: 'XY' | 'XZ' | 'YZ') => {
+      setActiveSketchPlane(buildGlobalSketchPlane(plane));
+      setEditingSketchIndex(null);
+      resetSketch();
+    },
+    [resetSketch],
+  );
+
+  // What the selection is, for the toolbar's contextual group.
+  const kind = selectionKind(primarySelectedIndex, nodeMeshes);
+  const offsetAllowed = !!selectedSketchProfile && !selectedSketchProfile.extruded && !selectedSketchProfile.offset;
+  const contextual = contextTools(kind, {
+    editable: !readOnly && !sketching,
+    transformEditable,
+    sketchProfile: !!selectedSketchProfile,
+    offsetAllowed,
+  });
+  const extrudeTitle = extrudeBlocked ?? 'Extrude a 2D profile (the selected one, if it is 2D) straight up, in the window';
+  const revolveTitle = extrudeBlocked ?? 'Revolve a 2D profile around the Z axis (rotate_extrude), in the window';
+  const CONTEXT_TOOL: Record<ContextToolId, ToolItem> = {
+    extrude: { id: 'extrude', label: 'Extrude', icon: <Cad.ExtrudeIcon />, onClick: () => startTool('extrude', { extrudeOp: 'linear_extrude' }), pressed: tool?.kind === 'extrude' && tool.op === 'linear_extrude', title: extrudeTitle, priority: 9 },
+    revolve: { id: 'revolve', label: 'Revolve', icon: <Cad.RevolveIcon />, onClick: () => startTool('extrude', { extrudeOp: 'rotate_extrude' }), pressed: tool?.kind === 'extrude' && tool.op === 'rotate_extrude', title: revolveTitle, priority: 4 },
+    offset: { id: 'offset', label: 'Offset', icon: <Cad.OffsetIcon />, onClick: handleOffsetSketch, title: 'Wrap the selected sketch in offset(r=1); edit r in the Properties window (negative insets)', priority: 3 },
+    editSketch: { id: 'editSketch', label: 'Edit Sketch', icon: <Cad.EditSketchIcon />, onClick: handleEditSketch, title: 'Reopen the selected sketch on its plane to move, add or delete points', priority: 6 },
+    boolean: { id: 'boolean', label: 'Boolean', icon: <Cad.BooleanIcon />, onClick: () => startTool('boolean', { booleanOp: lastOps.current.boolean }), pressed: tool?.kind === 'boolean', title: 'Union, Difference or Intersection of parts (the selected ones fill the slots), in the window', priority: 9 },
+    pattern: { id: 'pattern', label: 'Pattern', icon: <Cad.PatternIcon />, onClick: () => startTool('pattern'), pressed: tool?.kind === 'pattern', title: 'Copies of a part in a row or around an axis, as a for loop', priority: 5 },
+    distance: { id: 'distance', label: 'Distance', icon: <Cad.DistanceIcon />, onClick: () => startTool('distance'), pressed: tool?.kind === 'distance', title: 'Place one part a distance from another, as an expression that follows it (experimental)', priority: 3 },
+    align: { id: 'align', label: 'Align', icon: <Cad.AlignIcon />, onClick: () => startTool('align'), pressed: tool?.kind === 'align', title: "Line up one part's edge or center with another's, as an expression that follows it (experimental)", priority: 2 },
+  };
+
+  const INSERT_ICONS: Record<string, React.ReactNode> = {
+    Cube: <Cad.CubeIcon />,
+    Sphere: <Cad.SphereIcon />,
+    Cylinder: <Cad.CylinderIcon />,
+    Square: <Cad.SquareIcon />,
+    Circle: <Cad.CircleIcon />,
+    Text: <Cad.TextIcon />,
+  };
+  // Least used fold first when the window is narrow.
+  const INSERT_PRIORITY: Record<string, number> = { Cube: 8, Sphere: 7, Cylinder: 7, Square: 6, Circle: 6, Text: 4 };
+  const PLANE_ICONS = { XY: <Cad.PlaneXYIcon />, XZ: <Cad.PlaneXZIcon />, YZ: <Cad.PlaneYZIcon /> };
+  const sketchPlaneEntries: MenuEntry[] = SKETCH_PLANE_BUTTONS.map(({ plane }) => ({
+    label: `${plane} plane`,
+    icon: PLANE_ICONS[plane],
+    onSelect: () => startSketchOn(plane),
+    title: `Start a sketch on the ${plane} plane through the origin`,
+  }));
+  const customShown = visibleCustomTools.filter((t) => t.label.toLowerCase().includes(customFilter.trim().toLowerCase())).slice(0, CUSTOM_TOOL_LIMIT);
+  // Which plane is being sketched on shows over the viewport, with the hint.
+  const sketchStatus = pickingFace && !activeSketchPlane ? 'Click a face of an existing shape to sketch on it…' : null;
+
+  const SKETCH_TOOL_ICONS: Record<SketchTool, React.ReactNode> = {
+    line: <Cad.LineIcon />,
+    arc: <Cad.ArcIcon />,
+    rect: <Cad.RectangleIcon />,
+    circle: <Cad.CircleIcon />,
+    text: <Cad.TextIcon />,
+    edit: <Cad.EditPointsIcon />,
+  };
+
+  const toolbarGroups: ToolGroup[] = [];
+  if (!readOnly && !sketching) {
+    toolbarGroups.push({
+      id: 'insert',
+      label: 'Insert',
+      items: INSERT_TOOLS.map((t) => ({ id: t.id, label: t.label, icon: INSERT_ICONS[t.label] ?? <Cad.ModuleIcon />, onClick: () => handleInsertTool(t), title: `Insert a ${t.label.toLowerCase()} (${t.callName}) at the end, selected`, priority: INSERT_PRIORITY[t.label] ?? 5 })),
+    });
+  }
+  if (sketchAllowed && !sketching) {
+    toolbarGroups.push({
+      id: 'sketch',
+      label: 'Sketch',
+      items: [
+        { id: 'sketch', label: 'Sketch', icon: <Cad.SketchIcon />, menu: sketchPlaneEntries, title: 'Start a sketch on the XY, XZ or YZ plane', priority: 8 },
+        { id: 'pickFace', label: 'Pick Face', icon: <Cad.PickFaceIcon />, onClick: () => setPickingFace(true), title: 'Start a sketch on a face of a part: click the face next', priority: 5 },
+      ],
+    });
+  }
+  if (contextual.length > 0) {
+    const has3d = contextual.includes('distance');
+    toolbarGroups.push({
+      id: 'context',
+      label: kind === '2d' ? '2D profile' : '3D part',
+      accent: true,
+      items: contextual.map((id) => CONTEXT_TOOL[id]),
+      trailing: has3d ? (
+        <Badge
+          tone="experimental"
+          testId="constrain-experimental"
+          title="Distance and Align are temporary: they will be redone with a real constraint solver (picking faces, with dimension lines). What they write stays plain OpenSCAD."
+        >
+          experimental
+        </Badge>
+      ) : undefined,
+      trailingWidth: has3d ? 92 : 0,
+    });
+  }
+  if (!readOnly && !sketching && visibleCustomTools.length > 0) {
+    const filterBox =
+      visibleCustomTools.length > CUSTOM_TOOL_LIMIT ? (
+        <input
+          type="search"
+          aria-label="Filter custom modules"
+          placeholder={`Filter ${visibleCustomTools.length} modules`}
+          value={customFilter}
+          onChange={(e) => setCustomFilter(e.target.value)}
+          className="tb-filter"
+        />
+      ) : undefined;
+    toolbarGroups.push({
+      id: 'custom',
+      label: 'Custom modules',
+      leading: filterBox,
+      leadingWidth: filterBox ? 150 : 0,
+      items: customShown.map((t, i) => ({
+        id: t.id,
+        label: t.label,
+        icon: <Cad.ModuleIcon />,
+        onClick: () => handleInsertTool(t),
+        title: toolTitle(t),
+        italic: !!t.useDirective,
+        width: labelWidth(t.label),
+        // Custom modules fold before the built-in tools, the last first.
+        priority: 1 - i / 100,
+      })),
+    });
+  }
+  if (sketching && activeSketchPlane) {
+    toolbarGroups.push({
+      id: 'sketch-tools',
+      label: 'Sketch tools',
+      items: SKETCH_TOOL_BUTTONS.map(({ tool: t, label }) => ({
+        id: t,
+        label,
+        icon: SKETCH_TOOL_ICONS[t],
+        onClick: () => handleSelectSketchTool(t),
+        pressed: sketchTool === t,
+        priority: Number.POSITIVE_INFINITY,
+      })),
+    });
+  }
+
+  const sketchActions =
+    sketching && activeSketchPlane ? (
+      <div className="tb-sketch-actions">
+        {(sketchTool === 'arc' || sketchTool === 'circle') && (
+          <Select<number>
+            aria-label="Curve segments"
+            title="Segments in a full circle (an arc gets the same density)"
+            value={curveSegments}
+            options={CURVE_SEGMENT_OPTIONS.map((n) => ({ value: n, label: `${n} segments` }))}
+            onChange={setCurveSegments}
+            size="sm"
+          />
+        )}
+        {snapControls}
+        <span className="tb-divider" aria-hidden />
+        <Button onClick={handleUndoSketch} disabled={sketchHistory.length === 0 && toolAnchors.length === 0} icon={<Undo2 size={14} />} title="Undo the last sketch step (Ctrl+Z)">
+          Undo
+        </Button>
+        {editingSketchIndex !== null ? (
+          <>
+            <Button variant="primary" onClick={handleSaveSketch} disabled={committableProfiles(sketch).length === 0 || sketchHistory.length === 0} icon={<Cad.FinishIcon size={14} />}>
+              Save Sketch
+            </Button>
+            <Button onClick={handleExitSketch}>Cancel</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="primary" onClick={handleFinishSketch} disabled={committableProfiles(sketch).length === 0} icon={<Cad.FinishIcon size={14} />}>
+              Finish Sketch
+            </Button>
+            <Button onClick={handleExitSketch}>Exit Sketch</Button>
+          </>
+        )}
+      </div>
+    ) : pickingFace ? (
+      <div className="tb-sketch-actions">
+        <Button onClick={() => setPickingFace(false)}>Cancel</Button>
+      </div>
+    ) : null;
+
+  // ---- Menus ----
+  const modifierEntries = (): MenuEntry[] =>
+    MODIFIER_BUTTONS.map(({ modifier, label }) => ({
+      kind: 'check' as const,
+      label,
+      checked: selectedModifier === modifier,
+      onChange: () => handleModifierToggle(modifier),
+      disabled: !!readOnly || primarySelectedIndex === null,
+    }));
+  const partEntries = (): MenuEntry[] =>
+    tidyEntries([
+      { label: 'Focus', shortcut: SHORTCUTS.focus, icon: <Cad.FocusIcon size={14} />, onSelect: () => focusSelectionRef.current() },
+      selectedCanDrill && primarySelectedIndex !== null ? { label: `Open ${selectedCanDrill}`, onSelect: () => handleDrill(primarySelectedIndex) } : null,
+      showParts ? { label: `Show parts of ${showParts.label}`, onSelect: () => handleDrill(showParts.path) } : null,
+      selectedDefinition
+        ? {
+            label: `Go to ${selectedDefinition.name}() definition`,
+            onSelect: () => setRevealRequest((prev) => ({ start: selectedDefinition.nameStart, end: selectedDefinition.nameEnd, token: (prev?.token ?? 0) + 1 })),
+          }
+        : null,
+      { kind: 'separator' },
+      ...(contextual.length > 0 ? contextual.map((id) => ({ label: `${CONTEXT_TOOL[id].label}…`, icon: CONTEXT_TOOL[id].icon, onSelect: () => CONTEXT_TOOL[id].onClick?.() })) : []),
+      { kind: 'separator' },
+      !readOnly && primarySelectedIndex !== null ? { kind: 'label', label: 'Modifier' } : null,
+      ...(!readOnly && primarySelectedIndex !== null ? modifierEntries() : []),
+      { kind: 'separator' },
+      { label: 'Delete', shortcut: SHORTCUTS.delete, icon: <Trash2 size={14} />, danger: true, disabled: !deletable, title: deletable ? undefined : 'Only a whole statement (at the top level or inside { }) can be deleted here; edit the code for the rest.', onSelect: handleDeleteSelected },
+    ]);
+
+  const themeIcon = appliedTheme === 'paper' ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />;
+  const menus: TopMenu[] = [
+    {
+      label: 'File',
+      entries: tidyEntries([
+        { label: 'New', shortcut: SHORTCUTS.newFile, icon: <FilePlus size={14} />, onSelect: () => void handleNew() },
+        { label: 'Open…', shortcut: SHORTCUTS.open, icon: <FolderOpen size={14} />, onSelect: () => void handleOpen() },
+        {
+          kind: 'submenu',
+          label: 'Open Recent',
+          disabled: recentFiles.length === 0,
+          items: tidyEntries([
+            ...recentFiles.map((p) => ({ label: p.split(/[\\/]/).pop() ?? p, title: p, onSelect: () => void handleOpenRecent(p) })),
+            { kind: 'separator' },
+            { label: 'Clear list', onSelect: () => storeRecent(() => []) },
+          ]),
+        },
+        { kind: 'separator' },
+        { label: 'Save', shortcut: SHORTCUTS.save, icon: <Save size={14} />, onSelect: () => void handleSave(false) },
+        { label: 'Save As…', shortcut: SHORTCUTS.saveAs, onSelect: () => void handleSave(true) },
+        { label: 'Reload from Disk', disabled: !filePath, title: filePath ? 'Read the file again (asks first about unsaved changes)' : 'The document has not been saved to a file yet', onSelect: handleReload },
+        { kind: 'separator' },
+        { label: 'Settings…', shortcut: SHORTCUTS.settings, icon: <SettingsGlyph size={14} />, onSelect: () => setSettingsOpen(true) },
+        { kind: 'separator' },
+        { label: 'Quit', shortcut: SHORTCUTS.quit, onSelect: () => window.scadstudio.quit() },
+      ]),
+    },
+    {
+      label: 'Edit',
+      entries: tidyEntries([
+        { label: 'Undo', shortcut: SHORTCUTS.undo, icon: <Undo2 size={14} />, onSelect: handleUndo },
+        { label: 'Redo', shortcut: SHORTCUTS.redo, icon: <Redo2 size={14} />, onSelect: handleRedo, disabled: sketching },
+        { kind: 'separator' },
+        { label: 'Delete', shortcut: SHORTCUTS.delete, icon: <Trash2 size={14} />, onSelect: handleDeleteSelected, disabled: !deletable, title: deletable ? undefined : 'Select a part to delete (a whole statement)' },
+        { label: 'Select All Parts', shortcut: SHORTCUTS.selectAll, onSelect: handleSelectAll, disabled: !!tool || sketching || nodeMeshes.length === 0 },
+        { label: 'Find in Code', shortcut: SHORTCUTS.find, icon: <TextSearch size={14} />, onSelect: () => editorCommandsRef.current?.find() },
+        { kind: 'separator' },
+        { kind: 'label', label: 'Place (experimental)' },
+        { label: 'Distance…', icon: <Cad.DistanceIcon size={14} />, onSelect: () => startTool('distance'), disabled: !transformEditable || sketching },
+        { label: 'Align…', icon: <Cad.AlignIcon size={14} />, onSelect: () => startTool('align'), disabled: !transformEditable || sketching },
+        { kind: 'separator' },
+        { kind: 'label', label: 'Modifier of the selected part' },
+        ...modifierEntries(),
+      ]),
+    },
+    {
+      label: 'View',
+      entries: tidyEntries([
+        { label: 'Reset View', icon: <Cad.HomeViewIcon size={14} />, onSelect: () => setResetViewToken((t) => t + 1) },
+        { label: 'Focus on Selection', shortcut: SHORTCUTS.focus, icon: <Cad.FocusIcon size={14} />, onSelect: () => focusSelectionRef.current() },
+        { kind: 'separator' },
+        { kind: 'label', label: 'Shading' },
+        { kind: 'radio', value: shading, options: SHADING_OPTIONS.map(({ mode, label }) => ({ value: mode, label })), onChange: (v) => setShading(v as ShadingMode) },
+        { kind: 'separator' },
+        {
+          kind: 'submenu',
+          label: 'Theme',
+          items: [{ kind: 'radio', value: settings.theme, options: THEME_CHOICES.map((t) => ({ value: t.value, label: t.label })), onChange: (v) => handleSettingsChange({ theme: v as ThemeSetting }) }],
+        },
+        { kind: 'check', label: 'Variables Panel', checked: variablesOpen, onChange: (v) => setVariablesOpen(v) },
+        { kind: 'separator' },
+        { label: 'Full Screen', shortcut: SHORTCUTS.fullScreen, onSelect: () => window.scadstudio.toggleFullScreen() },
+      ]),
+    },
+    {
+      label: 'Insert',
+      entries: tidyEntries([
+        ...INSERT_TOOLS.map((t) => ({ label: t.label, icon: INSERT_ICONS[t.label], onSelect: () => handleInsertTool(t), disabled: !!readOnly || sketching })),
+        { kind: 'separator' },
+        { label: 'Extrude…', icon: <Cad.ExtrudeIcon size={14} />, onSelect: () => startTool('extrude', { extrudeOp: 'linear_extrude' }), disabled: !!readOnly || sketching || extrudeBlocked !== null, title: extrudeBlocked ?? 'Extrude the selected 2D profile, or insert a new extrusion' },
+        { label: 'Revolve…', icon: <Cad.RevolveIcon size={14} />, onSelect: () => startTool('extrude', { extrudeOp: 'rotate_extrude' }), disabled: !!readOnly || sketching || extrudeBlocked !== null, title: extrudeBlocked ?? 'Revolve the selected 2D profile, or insert a new one' },
+        { label: 'Boolean…', icon: <Cad.BooleanIcon size={14} />, onSelect: () => startTool('boolean', { booleanOp: lastOps.current.boolean }), disabled: !!readOnly || sketching },
+        { label: 'Pattern…', icon: <Cad.PatternIcon size={14} />, onSelect: () => startTool('pattern'), disabled: !transformEditable || sketching },
+        { kind: 'separator' },
+        visibleCustomTools.length > 0
+          ? {
+              kind: 'submenu',
+              label: `Custom Modules (${visibleCustomTools.length})`,
+              icon: <Cad.ModuleIcon size={14} />,
+              disabled: !!readOnly || sketching,
+              items: visibleCustomTools.slice(0, 40).map((t) => ({ label: t.label, title: toolTitle(t), onSelect: () => handleInsertTool(t) })),
+            }
+          : null,
+      ]),
+    },
+    {
+      label: 'Sketch',
+      entries: tidyEntries([
+        ...sketchPlaneEntries.map((e) => (e.kind === undefined || e.kind === 'item' ? { ...e, label: `New Sketch on ${e.label}`, disabled: !sketchAllowed || sketching } : e)),
+        { label: 'New Sketch on a Face…', icon: <Cad.PickFaceIcon size={14} />, onSelect: () => setPickingFace(true), disabled: !sketchAllowed || sketching },
+        { kind: 'separator' },
+        { label: 'Edit Sketch', icon: <Cad.EditSketchIcon size={14} />, onSelect: handleEditSketch, disabled: !selectedSketchProfile || sketching, title: selectedSketchProfile ? undefined : 'Select a sketch made in ScadStudio (a polygon) first' },
+        { label: 'Offset', icon: <Cad.OffsetIcon size={14} />, onSelect: handleOffsetSketch, disabled: !offsetAllowed || sketching },
+        { kind: 'separator' },
+        { label: editingSketchIndex !== null ? 'Save Sketch' : 'Finish Sketch', icon: <Cad.FinishIcon size={14} />, onSelect: editingSketchIndex !== null ? handleSaveSketch : handleFinishSketch, disabled: !activeSketchPlane || committableProfiles(sketch).length === 0 },
+        { label: editingSketchIndex !== null ? 'Cancel Editing' : 'Exit Sketch', onSelect: () => (pickingFace ? setPickingFace(false) : handleExitSketch()), disabled: !sketching },
+      ]),
+    },
+    {
+      label: 'Render',
+      entries: tidyEntries([
+        { label: 'Render Full Detail', shortcut: SHORTCUTS.render, icon: <Cad.RenderIcon size={14} />, onSelect: handleFullRender },
+        { label: 'Cancel Render', onSelect: handleCancelRender, disabled: renderStartedAt === null },
+        { kind: 'separator' },
+        { kind: 'label', label: 'Quick preview' },
+        {
+          kind: 'radio',
+          value: settings.previewMode,
+          options: [
+            { value: 'auto', label: 'Auto: only slow parts' },
+            { value: 'always', label: 'Always' },
+            { value: 'off', label: 'Off: always full detail' },
+          ],
+          onChange: (v) => handleSettingsChange({ previewMode: v as AppSettingsState['previewMode'] }),
+        },
+      ]),
+    },
+    {
+      label: 'Help',
+      entries: [
+        { label: 'Keyboard Shortcuts', icon: <Keyboard size={14} />, onSelect: () => setShortcutsOpen(true) },
+        { label: 'Report an Issue…', icon: <Bug size={14} />, onSelect: () => window.scadstudio.openProjectPage('issues') },
+        { label: 'Developer Tools', shortcut: SHORTCUTS.devTools, onSelect: () => window.scadstudio.toggleDevTools() },
+        { kind: 'separator' },
+        { label: 'About ScadStudio', icon: <Info size={14} />, onSelect: () => setAboutOpen(true) },
+      ],
+    },
+  ];
+
+  // Right-click on a part in the 3D view.
+  const [partMenu, setPartMenu] = useState<{ x: number; y: number } | null>(null);
+  const handlePartContextMenu = useCallback(
+    (index: number, x: number, y: number) => {
+      if (!selectedRef.current.includes(index)) handleSelect(index, 'replace');
+      setPartMenu({ x, y });
+    },
+    [handleSelect],
+  );
+  // The same part actions in the code editor's own right-click menu (a
+  // right click there moves the cursor, which selects the part under it).
+  const partActionsRef = useRef({ focus: () => {}, del: () => {}, canDelete: false, modifier: (_m: Modifier) => {}, hasPart: false });
+  partActionsRef.current = {
+    focus: () => focusSelectionRef.current(),
+    del: handleDeleteSelected,
+    canDelete: !!deletable,
+    modifier: handleModifierToggle,
+    hasPart: primarySelectedIndex !== null && !readOnly,
+  };
+  const editorContextActions = useMemo<EditorContextAction[]>(
+    () => [
+      { id: 'focusPart', label: 'Focus Part in 3D View', run: () => partActionsRef.current.focus(), enabled: () => partActionsRef.current.hasPart },
+      { id: 'highlightPart', label: 'Highlight Part (#)', run: () => partActionsRef.current.modifier('#'), enabled: () => partActionsRef.current.hasPart },
+      { id: 'showOnlyPart', label: 'Show Only This Part (!)', run: () => partActionsRef.current.modifier('!'), enabled: () => partActionsRef.current.hasPart },
+      { id: 'deletePart', label: 'Delete Part', run: () => partActionsRef.current.del(), enabled: () => partActionsRef.current.canDelete },
+    ],
+    [],
+  );
+
+  // The app's keys (the menus show them as hints). Capture phase where the
+  // code editor would otherwise take the key first.
+  const keyCommandsRef = useRef<Record<string, () => void>>({});
+  keyCommandsRef.current = {
+    newFile: () => void handleNew(),
+    open: () => void handleOpen(),
+    quit: () => window.scadstudio.quit(),
+    undo: handleUndo,
+    redo: handleRedo,
+    delete: handleDeleteSelected,
+    selectAll: handleSelectAll,
+    settings: () => setSettingsOpen(true),
+    fullScreen: () => window.scadstudio.toggleFullScreen(),
+    devTools: () => window.scadstudio.toggleDevTools(),
+  };
+  useEffect(() => {
+    const openMenu = (label: string) => {
+      const trigger = document.querySelector<HTMLElement>(`.app-menubar [data-menu="${label}"]`);
+      if (!trigger) return false;
+      trigger.focus();
+      trigger.click();
+      return true;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const run = (name: string) => {
+        e.preventDefault();
+        e.stopPropagation();
+        keyCommandsRef.current[name]?.();
+      };
+      const ctrl = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const typing = isTypingTarget(e.target);
+      // A dialog or menu that is open handles its own keys.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]') && !(ctrl && key === 'q')) return;
+      if (e.altKey && !ctrl && !e.shiftKey && MENU_ACCESS_KEYS[key]) {
+        if (openMenu(MENU_ACCESS_KEYS[key])) e.preventDefault();
+        return;
+      }
+      if (e.key === 'F10' && !ctrl && !e.altKey) {
+        e.preventDefault();
+        document.querySelector<HTMLElement>('.app-menubar [data-menu]')?.focus();
+        return;
+      }
+      if (e.key === 'F11' && !ctrl && !e.altKey) return run('fullScreen');
+      if (ctrl && !e.altKey) {
+        if (key === 'n' && !e.shiftKey) return run('newFile');
+        if (key === 'o' && !e.shiftKey) return run('open');
+        if (key === 'q' && !e.shiftKey) return run('quit');
+        if (key === ',') return run('settings');
+        if (key === 'i' && e.shiftKey) return run('devTools');
+        // In the code editor or a field these are the editor's own.
+        if (typing) return;
+        if (key === 'z' && !e.shiftKey) return run('undo');
+        if ((key === 'y' && !e.shiftKey) || (key === 'z' && e.shiftKey)) return run('redo');
+        if (key === 'a' && !e.shiftKey) return run('selectAll');
+        return;
+      }
+      if (!typing && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace')) {
+        // Only from the 3D view or nowhere in particular, never from a menu or button row.
+        const target = e.target as HTMLElement | null;
+        if (target && target !== document.body && !target.closest('.app-viewport')) return;
+        return run('delete');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  // Next to the nav cube: Reset View and Focus (also in the View menu).
+  const viewTools = (
+    <div className="vp-viewtools" role="group" aria-label="View">
+      <Button variant="ghost" iconOnly size="sm" className="vp-viewtools__btn" onClick={() => setResetViewToken((t) => t + 1)} aria-label="Reset View" title="Reset View: fit the whole model">
+        <Cad.HomeViewIcon size={16} />
+      </Button>
+      <Button variant="ghost" iconOnly size="sm" className="vp-viewtools__btn" onClick={() => focusSelectionRef.current()} aria-label="Focus" title="Focus: frame the selected parts, keeping the view angle (F)">
+        <Cad.FocusIcon size={16} />
+      </Button>
+    </div>
+  );
+
   const statusState = status.startsWith('Render failed') || parseErrorCount ? 'error' : status.startsWith('Rendering') ? 'busy' : 'ok';
 
   return (
     <div className="app">
       <div className="app-topbar">
-        <Button onClick={handleOpen}>Open .scad file...</Button>
-        <Button onClick={() => void handleSave(false)} title="Save (Ctrl+S)">
-          Save
-        </Button>
-        <Button onClick={() => void handleSave(true)} title="Save As (Ctrl+Shift+S)">
-          Save As...
-        </Button>
-        <span className="app-divider" />
-        <Button variant="ghost" onClick={() => setResetViewToken((t) => t + 1)}>
-          Reset View
-        </Button>
-        <Button variant="ghost" onClick={() => focusSelectionRef.current()} title="Frame the selected part, keeping the view angle (F)">
-          Focus
-        </Button>
-        <Select<ShadingMode>
-          aria-label="Shading mode"
-          title="How the 3D view draws the model"
-          value={shading}
-          width={168}
-          options={SHADING_OPTIONS.map(({ mode, label }) => ({ value: mode, label }))}
-          onChange={setShading}
-        />
-        <span className="app-divider" />
-        <Button variant="ghost" onClick={() => setVariablesOpen((o) => !o)} pressed={variablesOpen} title="Show or hide the variables panel">
-          Variables{variables.length > 0 ? ` (${variables.length})` : ''}
-        </Button>
-        <Button variant="ghost" onClick={() => setSettingsOpen(true)} title="Settings (theme, editor font, quick preview)">
-          Settings
-        </Button>
-        <span className="app-topbar__file" title={dirty ? 'Unsaved changes' : undefined}>
-          {filePath ?? '(unsaved default example)'}
+        <span className="app-topbar__mark" title="ScadStudio">
+          <Cad.BrandMark size={18} />
+        </span>
+        <AppMenubar menus={menus} />
+        <span className="app-topbar__file" title={filePath ? `${filePath}${dirty ? ' (unsaved changes)' : ''}` : dirty ? 'Unsaved changes' : undefined} data-testid="file-name">
+          {filePath ? filePath.split(/[\\/]/).pop() : documentToken === 0 ? 'Example (not saved)' : 'Untitled'}
           {dirty && <span className="app-topbar__dirty" aria-label="unsaved" />}
         </span>
         <span className="app-status" data-testid="render-status" data-state={statusState}>
@@ -2879,155 +3398,53 @@ export function App() {
           {parseErrorCount ? `${parseErrorCount} parse error(s) — ` : ''}
           {status}
         </span>
+        <span className="app-topbar__right">
+          {/* M10b: the shading menu stays out of the viewport, where it
+              caught clicks meant for the model. */}
+          <Select<ShadingMode>
+            aria-label="Shading mode"
+            title="How the 3D view draws the model (also in View > Shading)"
+            value={shading}
+            size="sm"
+            width={132}
+            options={SHADING_OPTIONS.map(({ mode, label }) => ({ value: mode, label }))}
+            onChange={setShading}
+          />
+          <MenuButtonTheme value={settings.theme} applied={themeIcon} onChange={(v) => handleSettingsChange({ theme: v })} />
+          <Button variant="ghost" iconOnly onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings (Ctrl+,): theme, editor font, quick preview">
+            <SettingsGlyph size={16} aria-hidden />
+          </Button>
+        </span>
       </div>
-      <div className="app-toolbar">
-        {readOnly && <span className="ui-muted">Viewing a library module (read-only)</span>}
-        {!readOnly && !sketching && (
-          <span role="group" aria-label="Insert" className="app-group">
-            <span className="app-group__label">Insert</span>
-            {INSERT_TOOLS.map((tool) => (
-              <Button key={tool.id} onClick={() => handleInsertTool(tool)}>
-                {tool.label}
-              </Button>
-            ))}
-          </span>
-        )}
-        {!readOnly && !sketching && (
-          <span role="group" aria-label="Operations" className="app-group">
-            <Button
-              onClick={() => startTool('extrude', { extrudeOp: lastOps.current.extrude })}
-              disabled={extrudeBlocked !== null}
-              pressed={tool?.kind === 'extrude'}
-              title={extrudeBlocked ?? 'Extrude a 2D profile (the selected one, if it is 2D): Linear or Rotate, in the window'}
-            >
-              Extrude
-            </Button>
-            <Button
-              onClick={() => startTool('boolean', { booleanOp: lastOps.current.boolean })}
-              pressed={tool?.kind === 'boolean'}
-              title="Union, Difference or Intersection of parts (the selected ones fill the slots), in the window"
-            >
-              Boolean
-            </Button>
-          </span>
-        )}
-        {!readOnly && !sketching && visibleCustomTools.length > 0 && (
-          <span role="group" aria-label="Custom modules" className="app-group app-group--custom">
-            <span className="app-group__label">Custom</span>
-            {visibleCustomTools.length > CUSTOM_TOOL_LIMIT && (
-              <input
-                type="search"
-                aria-label="Filter custom modules"
-                placeholder={`Filter ${visibleCustomTools.length} modules`}
-                value={customFilter}
-                onChange={(e) => setCustomFilter(e.target.value)}
-                size={14}
-              />
-            )}
-            {visibleCustomTools
-              .filter((t) => t.label.toLowerCase().includes(customFilter.trim().toLowerCase()))
-              .slice(0, CUSTOM_TOOL_LIMIT)
-              .map((tool) => (
-                <Button key={tool.id} title={toolTitle(tool)} onClick={() => handleInsertTool(tool)} style={{ fontStyle: tool.useDirective ? 'italic' : 'normal' }}>
-                  {tool.label}
-                </Button>
-              ))}
-          </span>
-        )}
-        {(sketchAllowed || sketching) && (
-          <span className="app-group">
-            {pickingFace ? (
+      {readOnly ? (
+        <div className="app-toolbar app-toolbar--note" role="toolbar" aria-label="Tools">
+          <span className="ui-muted">Viewing a library module (read-only)</span>
+        </div>
+      ) : (
+        <Toolbar
+          groups={toolbarGroups}
+          testId="toolbar"
+          trailing={
+            sketchStatus || sketchActions ? (
               <>
-                <span className="ui-muted">Click a face of an existing shape to sketch on it…</span>
-                <Button onClick={() => setPickingFace(false)}>Cancel</Button>
-              </>
-            ) : activeSketchPlane === null ? (
-              <>
-                <span className="app-group__label">Sketch</span>
-                {SKETCH_PLANE_BUTTONS.map(({ plane, label }) => (
-                  <Button
-                    key={plane}
-                    onClick={() => {
-                      setActiveSketchPlane(buildGlobalSketchPlane(plane));
-                      setEditingSketchIndex(null);
-                      resetSketch();
-                    }}
-                  >
-                    {label}
-                  </Button>
-                ))}
-                <Button onClick={() => setPickingFace(true)}>Pick Face</Button>
-                {selectedSketchProfile && <Button onClick={handleEditSketch}>Edit Sketch</Button>}
-                {selectedSketchProfile && !selectedSketchProfile.extruded && !selectedSketchProfile.offset && (
-                  <Button onClick={handleOffsetSketch} title="Wrap the selected sketch in offset(r=1); edit r in the parameter panel (negative insets)">
-                    Offset
-                  </Button>
-                )}
+                {sketchStatus && <span className="tb-status">{sketchStatus}</span>}
+                {sketchActions}
               </>
             ) : (
-              <>
-                <span className="ui-muted">{sketchPlaneLabel(activeSketchPlane.kind, editingSketchIndex !== null)}:</span>
-                <span role="group" aria-label="Sketch tools" className="app-group">
-                  {SKETCH_TOOL_BUTTONS.map(({ tool, label }) => (
-                    <Button key={tool} onClick={() => handleSelectSketchTool(tool)} pressed={sketchTool === tool}>
-                      {label}
-                    </Button>
-                  ))}
-                </span>
-                {(sketchTool === 'arc' || sketchTool === 'circle') && (
-                  <Select<number>
-                    aria-label="Curve segments"
-                    title="Segments in a full circle (an arc gets the same density)"
-                    value={curveSegments}
-                    options={CURVE_SEGMENT_OPTIONS.map((n) => ({ value: n, label: `${n} segments` }))}
-                    onChange={setCurveSegments}
-                  />
-                )}
-                <Button onClick={handleUndoSketch} disabled={sketchHistory.length === 0 && toolAnchors.length === 0}>
-                  Undo
-                </Button>
-                {editingSketchIndex !== null ? (
-                  <>
-                    <Button variant="primary" onClick={handleSaveSketch} disabled={committableProfiles(sketch).length === 0 || sketchHistory.length === 0}>
-                      Save Sketch
-                    </Button>
-                    <Button onClick={handleExitSketch}>Cancel</Button>
-                  </>
-                ) : (
-                  <>
-                    <Button variant="primary" onClick={handleFinishSketch} disabled={committableProfiles(sketch).length === 0}>
-                      Finish Sketch
-                    </Button>
-                    <Button onClick={handleExitSketch}>Exit Sketch</Button>
-                  </>
-                )}
-                {snapControls}
-              </>
-            )}
-          </span>
-        )}
-        {transformEditable && !sketching && (
-          <span role="group" aria-label="Constrain" className="app-group">
-            <span className="app-group__label">Constrain</span>
-            <Button onClick={() => startTool('distance')} pressed={tool?.kind === 'distance'} title="Place one part a distance from another, as an expression that follows it">
-              Distance
-            </Button>
-            <Button onClick={() => startTool('align')} pressed={tool?.kind === 'align'} title="Line up one part's edge or center with another's, as an expression that follows it">
-              Align
-            </Button>
-            <Badge
-              tone="experimental"
-              testId="constrain-experimental"
-              title="Distance and Align are temporary: they will be redone with a real constraint solver (picking faces, with dimension lines). What they write stays plain OpenSCAD."
-            >
-              experimental
-            </Badge>
-            <Button onClick={() => startTool('pattern')} pressed={tool?.kind === 'pattern'} title="Copies of a part in a row or around an axis, as a for loop">
-              Pattern
-            </Button>
-          </span>
-        )}
-      </div>
+              <Button
+                variant={variablesOpen ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => setVariablesOpen((o) => !o)}
+                pressed={variablesOpen}
+                title="Show or hide the Variables panel (View menu)"
+              >
+                Variables{variables.length > 0 ? ` (${variables.length})` : ''}
+              </Button>
+            )
+          }
+          trailingWidth={sketchActions ? 0 : 120}
+        />
+      )}
       <div className="app-main">
         {variablesOpen && (
           <VariablesPanel
@@ -3064,6 +3481,8 @@ export function App() {
             onSelectNode={(index) => handleSelect(index, 'replace')}
             onCursorOffset={setCursorOffset}
             documentKey={documentToken}
+            commandsRef={editorCommandsRef}
+            contextActions={editorContextActions}
           />
         </div>
         <div className="app-viewport">
@@ -3086,6 +3505,8 @@ export function App() {
             // M10b: the sketch tool's hint sits over the viewport, top center,
             // so the sketch toolbar stays one row.
             <div data-testid="sketch-hint" role="status" className="vp-overlay vp-hint">
+              <strong>{sketchPlaneLabel(activeSketchPlane.kind, editingSketchIndex !== null)}</strong>
+              {' · '}
               {sketchToolHint(sketchTool, toolAnchors.length, sketch.open.length)} ({sketch.profiles.length} loop
               {sketch.profiles.length === 1 ? '' : 's'}, {allSketchPoints(sketch).length} points)
             </div>
@@ -3124,11 +3545,16 @@ export function App() {
               stale={renderStartedAt !== null && renderIsSlow}
               shading={shading}
               theme={appliedTheme}
+              onPartContextMenu={handlePartContextMenu}
+              viewTools={viewTools}
             />
           </ErrorBoundary>
         </div>
       </div>
       {settingsOpen && <SettingsDialog settings={settings} onChange={handleSettingsChange} onClose={() => setSettingsOpen(false)} />}
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
+      <PointMenu at={partMenu} entries={partMenu ? partEntries() : []} onClose={() => setPartMenu(null)} label="Part" />
     </div>
   );
 }
@@ -3362,5 +3788,22 @@ function ParamField({
         {control}
       </span>
     </fieldset>
+  );
+}
+
+// M19b: the top bar's theme switch, a menu of the themes (the same choice
+// as Settings > Appearance and View > Theme).
+function MenuButtonTheme({ value, applied, onChange }: { value: ThemeSetting; applied: React.ReactNode; onChange: (v: ThemeSetting) => void }) {
+  return (
+    <MenuButton
+      className="ui-btn ui-btn--ghost ui-btn--icon"
+      aria-label="Theme"
+      title="Theme: Graphite, Paper, Blueprint or Match system"
+      align="end"
+      menuLabel="Theme"
+      entries={[{ kind: 'radio', value, options: THEME_CHOICES.map((t) => ({ value: t.value, label: t.label })), onChange: (v) => onChange(v as ThemeSetting) }]}
+    >
+      {applied}
+    </MenuButton>
   );
 }
