@@ -24,7 +24,8 @@ test.describe('M11 directional constraints', () => {
     const panel = scad.page.getByRole('dialog', { name: 'Distance tool' });
     await expect(panel).toBeVisible();
     // Distance and Align are marked experimental until the solver redoes them.
-    await expect(scad.page.getByTestId('constrain-experimental')).toBeVisible();
+    // (M19b: the toolbar's badge sits with the 3D part tools, shown when a
+    // 3D part is selected; m19b-menus-toolbar.spec.ts checks it.)
     await expect(panel.getByTestId('tool-experimental')).toHaveText(/^experimental$/i);
     // Nothing selected: the Move slot is waiting for a click.
     await expect(panel.getByTestId('slot-move')).toHaveAttribute('aria-pressed', 'true');
