@@ -119,6 +119,10 @@ Later: solver-based sketch constraints (M12) and customizable keybinds (M14).
 
 Bug reports with a small `.scad` file that shows the problem are the most helpful thing right now. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and guidelines, and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
+## Support
+
+If ScadStudio is useful to you, you can [support it on Ko-fi](https://ko-fi.com/thesingularis).
+
 ## License
 
 ScadStudio is licensed under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later); see [LICENSE](LICENSE). The app bundles the OpenSCAD engine (openscad-wasm, GPL) and the Liberation fonts (SIL Open Font License 1.1), whose WebAssembly build includes GPLv3+ components such as CGAL, so distributed builds are covered by GPLv3 terms.
